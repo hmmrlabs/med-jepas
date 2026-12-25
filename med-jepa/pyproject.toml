@@ -5,6 +5,7 @@ description = "Medical imaging JEPA experiments: hidden-content prediction in fr
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "h5py>=3.12.0",
     "numpy>=2.0.0",
     "pillow>=11.0.0",
     "runtrack",

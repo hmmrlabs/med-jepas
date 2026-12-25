@@ -32,7 +32,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from med_jepa.cells import Cell, load_pool, make_sample, place, split_by_image
+from med_jepa import cells as isbi14
+from med_jepa import cx22
+from med_jepa.cells import Cell, make_sample, place, split_by_image
 from med_jepa.encoders import FrozenEncoder, short_name
 from med_jepa.tracking import tracked
 
@@ -50,6 +52,7 @@ RIDGE_LAMBDAS = [10.0**k for k in range(-1, 7)]
 class ProbeConfig:
     data_dir: Path
     output_dir: Path
+    dataset: str = "isbi14"  # isbi14 or cx22
     encoders: list[str] = field(default_factory=lambda: list(DEFAULT_ENCODERS))
     train_per_bin: int = 400
     test_per_bin: int = 200
@@ -212,7 +215,7 @@ def pool_similarity(encoder: FrozenEncoder, train: list[Cell], test: list[Cell],
     background. Similar distributions mean the split does not separate distinct cells."""
 
     def draw(cell: Cell) -> np.ndarray:
-        canvas = np.full((size, size), 230, np.uint8)
+        canvas = np.full((size, size) + cell.pixels.shape[2:], 230, np.uint8)
         pixels, mask = place(cell.pixels, cell.mask, size, size // 2, size // 2)
         canvas[mask] = pixels[mask]
         return canvas
@@ -255,7 +258,10 @@ def save_embeddings(path: Path, train_vecs, test_vecs, train_samples, test_sampl
 @tracked
 def run_probe(cfg: ProbeConfig) -> dict:
     cfg.output_dir.mkdir(parents=True, exist_ok=True)
-    cells, pool = load_pool(cfg.data_dir)
+    if cfg.dataset == "cx22":
+        cells, pool = cx22.load_pool(cfg.data_dir)
+    else:
+        cells, pool = isbi14.load_pool(cfg.data_dir)
     splits, samples = {}, {}
     for seed in cfg.seeds:
         train_cells, test_cells = split_by_image(cells, cfg.test_fraction, seed)

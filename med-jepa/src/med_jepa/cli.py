@@ -14,8 +14,9 @@ def main() -> None:
         "--data-dir",
         type=Path,
         required=True,
-        help="folder holding the ISBI 2014 Train45Test90 .mat files",
+        help="ISBI 2014 Train45Test90 folder, or the Cx22 folder holding Cx22-* and CCEDD/png_src",
     )
+    probe.add_argument("--dataset", choices=["isbi14", "cx22"], default="isbi14")
     probe.add_argument("--output-dir", type=Path, default=Path("runs/s0_overlap_probe"))
     probe.add_argument("--encoders", default=",".join(DEFAULT_ENCODERS))
     probe.add_argument("--train-per-bin", type=int, default=400)
@@ -28,6 +29,7 @@ def main() -> None:
             ProbeConfig(
                 data_dir=args.data_dir,
                 output_dir=args.output_dir,
+                dataset=args.dataset,
                 encoders=args.encoders.split(","),
                 train_per_bin=args.train_per_bin,
                 test_per_bin=args.test_per_bin,

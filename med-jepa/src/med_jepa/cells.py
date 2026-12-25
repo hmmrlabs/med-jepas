@@ -29,7 +29,7 @@ SPLITS = {
 class Cell:
     """A cut-out cell: grey pixels, its mask, and where it came from."""
 
-    pixels: np.ndarray  # uint8, H x W
+    pixels: np.ndarray  # uint8, H x W (grey) or H x W x 3 (RGB)
     mask: np.ndarray  # bool, H x W
     source: str  # "<split>/<image index>/<cell index>"
     image: str  # "<split>/<image index>", used to keep cells of one image in one split
@@ -48,7 +48,7 @@ def free_cells(image: np.ndarray, masks: list[np.ndarray], source: str) -> list[
         rows, cols = ndimage.find_objects(mask.astype(np.uint8))[0]
         out.append(
             Cell(
-                pixels=np.where(mask, image, 0)[rows, cols].astype(np.uint8),
+                pixels=masked(image, mask)[rows, cols],
                 mask=mask[rows, cols].copy(),
                 source=f"{source}/{k}",
                 image=source,
@@ -85,6 +85,17 @@ def split_by_image(cells: list[Cell], test_fraction: float, seed: int) -> tuple[
     )
 
 
+def masked(pixels: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Pixels outside the mask set to 0, for grey or RGB arrays."""
+    keep = mask[..., None] if pixels.ndim == 3 else mask
+    return np.where(keep, pixels, 0).astype(np.uint8)
+
+
+def blur(image: np.ndarray, sigma: float) -> np.ndarray:
+    """Gaussian blur over rows and columns only, never across colour channels."""
+    return ndimage.gaussian_filter(image, (sigma, sigma) + (0,) * (image.ndim - 2))
+
+
 def transform(cell: Cell, angle: float, scale: float) -> tuple[np.ndarray, np.ndarray]:
     """Rotate (degrees) and scale a cell; returns pixels and mask on a tight canvas."""
     size = (max(1, round(cell.mask.shape[1] * scale)), max(1, round(cell.mask.shape[0] * scale)))
@@ -93,12 +104,12 @@ def transform(cell: Cell, angle: float, scale: float) -> tuple[np.ndarray, np.nd
     mask_image = Image.fromarray(cell.mask.astype(np.uint8) * 255).resize(size, nearest)
     pixels = np.array(pixel_image.rotate(angle, bilinear, expand=True))
     mask = np.array(mask_image.rotate(angle, nearest, expand=True)) > 127
-    return np.where(mask, pixels, 0).astype(np.uint8), mask
+    return masked(pixels, mask), mask
 
 
 def place(pixels: np.ndarray, mask: np.ndarray, size: int, cy: int, cx: int):
     """Put a cell's pixels and mask on a size x size canvas centred at (cy, cx), clipping edges."""
-    canvas = np.zeros((size, size), np.uint8)
+    canvas = np.zeros((size, size) + pixels.shape[2:], np.uint8)
     canvas_mask = np.zeros((size, size), bool)
     h, w = mask.shape
     top, left = cy - h // 2, cx - w // 2
@@ -118,17 +129,17 @@ def overlap_ratio(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def background(pool: np.ndarray, size: int, rng: np.random.Generator) -> np.ndarray:
-    """Background painted from random real background pixels, lightly smoothed, as the
-    challenge generator does."""
-    pixels = rng.choice(pool, size=(size, size)).astype(np.float32)
-    return ndimage.gaussian_filter(pixels, 0.5)
+    """Background painted from random real background pixels (grey values or RGB rows),
+    lightly smoothed, as the challenge generator does."""
+    pixels = pool[rng.integers(len(pool), size=(size, size))].astype(np.float32)
+    return blur(pixels, 0.5)
 
 
 def render(
     base: np.ndarray,
     layers: list[tuple[np.ndarray, np.ndarray]],
     alpha: float,
-    blur: float,
+    blur_sigma: float,
     noise: np.ndarray,
 ) -> np.ndarray:
     """Composite cells on a background. Shared pixels follow the challenge formula; `noise` is
@@ -142,7 +153,7 @@ def render(
             a = pa[shared].astype(np.int16)
             b = pb[shared].astype(np.int16)
             image[shared] = np.maximum(np.clip(a - b, 0, 255), alpha * np.minimum(a, b))
-    image = ndimage.gaussian_filter(image, blur)
+    image = blur(image, blur_sigma)
     return np.clip(image, 0, 255).astype(np.uint8)
 
 
@@ -186,14 +197,14 @@ def make_sample(
         in_range = ratio == 0.0 if high == 0.0 else low <= ratio < high
         if in_range:
             base = background(pool, size, rng)
-            noise = rng.normal(0, 255 * np.sqrt(0.0005), (size, size)).astype(np.float32)
-            alpha, blur = rng.uniform(0.88, 0.99), rng.uniform(0.7, 1.0)
+            noise = rng.normal(0, 255 * np.sqrt(0.0005), base.shape).astype(np.float32)
+            alpha, sigma = rng.uniform(0.88, 0.99), rng.uniform(0.7, 1.0)
             a_layer, b_layer = (a_px, a_mask), (b_px, b_mask)
             return Sample(
-                full=render(base, [a_layer, b_layer], alpha, blur, noise),
-                without_a=render(base, [b_layer], alpha, blur, noise),
-                only_a=render(base, [a_layer], alpha, blur, noise),
-                empty=render(base, [], alpha, blur, noise),
+                full=render(base, [a_layer, b_layer], alpha, sigma, noise),
+                without_a=render(base, [b_layer], alpha, sigma, noise),
+                only_a=render(base, [a_layer], alpha, sigma, noise),
+                empty=render(base, [], alpha, sigma, noise),
                 cell_a=cell_a.source,
                 cell_b=cell_b.source,
                 ratio=ratio,

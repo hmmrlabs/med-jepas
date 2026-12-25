@@ -62,3 +62,31 @@ def test_ridge_recovers_offset_target():
     y = x[:, :2] @ np.array([[1.0, 0.0], [0.0, 2.0]]) + 10.0
     model = fit_ridge(x, y, 1e-3)
     assert np.allclose(ridge_predict(model, x), y, atol=1e-2)
+
+
+def test_rgb_sample_keeps_channels():
+    rng = np.random.default_rng(1)
+    mask = disc(41, 20, 20, 20)
+    pixels = np.zeros((41, 41, 3), np.uint8)
+    pixels[mask] = [120, 90, 160]
+    cell = Cell(pixels, mask, "s/0/0", "s/0")
+    pool = np.tile(np.array([[225, 228, 230]], np.uint8), (100, 1))
+    sample = make_sample(cell, cell, (0.2, 0.35), pool, 128, rng)
+    assert sample is not None and sample.full.shape == (128, 128, 3)
+    assert sample.full[..., 2].mean() > sample.full[..., 1].mean()
+
+
+def test_cx22_string_array(tmp_path):
+    import h5py
+
+    from med_jepa.cx22 import string_array
+
+    names = ["00001", "00350"]
+    chars = "".join(names).encode("utf-16-le")
+    chars += b"\0" * (-len(chars) % 8)
+    words = np.concatenate(
+        [np.array([1, 2, 2, 1, 5, 5], np.uint64), np.frombuffer(chars, np.uint64)]
+    )
+    with h5py.File(tmp_path / "names.mat", "w") as f:
+        f.create_dataset("#refs#/c", data=words[:, None])
+    assert string_array(tmp_path / "names.mat") == names
