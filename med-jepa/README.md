@@ -6,7 +6,7 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 
 | Stage | Question | Status |
 | :--- | :--- | :--- |
-| S0 overlap probe | Does `full - without_A ~ only_A` already hold in frozen encoder spaces, with no training? | No for SigLIP 2 and DINOv2 (3 seeds); MedSigLIP pending |
+| S0 overlap probe | Does `full - without_A ~ only_A` already hold in frozen encoder spaces, with no training? | No for all four encoders, on ISBI 2014 and Cx22 (3 seeds). On Cx22, a linear predictor from the full image does best in MedSigLIP space |
 | E1 | Train a predictor for the hidden cell in MedSigLIP space; compare with no predictor and a masked autoencoder (MAE) | Planned |
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
 | E3 | MedGemma reads out predicted embeddings as findings text | Planned |
@@ -17,7 +17,11 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 
 ISBI 2014 Overlapping Cervical Cytology Image Segmentation Challenge, `Train45Test90` release (45 training and 90 test synthetic images, 512 x 512, with one full cytoplasm mask per cell). The data is not redistributed here; get it from the challenge page and pass its folder as `--data-dir`.
 
-The images are synthetic composites of real cells. A cell whose full mask touches no other mask is seen whole, so it can be cut out again. That gives a pool of 88 free-lying cells (18 from the training images, 70 from the test images). Cells are split into train and test by source image (40% of images held out), so no cell image appears on both sides. The challenge built every synthetic image from a small set of real cells, so the same underlying cell can appear, rotated and rescaled, on both sides. Treat S0 as a measurement of the encoders, not of generalization to new cells.
+The images are synthetic composites of real cells. A cell whose full mask touches no other mask is seen whole, so it can be cut out again. That gives a pool of 88 free-lying cells (18 from the training images, 70 from the test images). Cells are split into train and test by source image (40% of images held out), so no cell image appears on both sides. The challenge built every synthetic image from a small set of real cells, so the same underlying cell can appear, rotated and rescaled, on both sides. Treat the ISBI 2014 numbers as a measurement of the encoders, not of generalization to new cells.
+
+Cx22 (Liu et al., Computers in Biology and Medicine, 2022; github.com/LGQ330/Cx22) has full (amodal) cytoplasm and nucleus masks for 1,320 crops of real Pap smear slides: Cx22-Pair (820 crops of two overlapping cells) and Cx22-Multi (500 crops, 5,833 cells). The masks ship without images. Each crop is rebuilt from its CCEDD source slide (github.com/nachifur/LLPC; 686 RGB slides of 2048 x 1536) with the region the label files record, as Cx22's MATLAB generator does: crop, shrink to fit 512 when a side reaches 512, and paste at the top left of a white 512 x 512 canvas. Neither dataset is redistributed here. Pass a folder holding the `Cx22-*` folders and `CCEDD/png_src/png/` as `--data-dir` with `--dataset cx22`.
+
+From Cx22-Multi, a cell whose mask touches no other mask and is not cut by the crop edge is cut out in colour: 3,824 free-lying cells from 385 slides. The train/test split is by source slide, so crops of one slide never fall on both sides; each seed holds out 40% of slides (1,490 to 1,628 test cells). Unlike ISBI 2014, these are different real cells, not reuses of a small set. Cx22-Pair, with its real overlaps, is kept for a later test.
 
 ### Samples
 
@@ -39,7 +43,7 @@ Ridge penalties come from a grid of 0.1 to 1e6, chosen on samples of 20% of the 
 
 ### Encoders
 
-`google/siglip2-base-patch16-384` (the CD-JEPA vision backbone), `google/siglip2-so400m-patch14-384`, `facebook/dinov2-base` (self-supervised, not text-aligned), and `google/medsiglip-448` once its terms are accepted.
+`google/siglip2-base-patch16-384` (the CD-JEPA vision backbone), `google/siglip2-so400m-patch14-384`, `facebook/dinov2-base` (self-supervised, not text-aligned), and `google/medsiglip-448` (the image encoder of MedGemma 1 and 1.5; gated, accept its terms on Hugging Face first).
 
 ### Reproduce
 
@@ -50,11 +54,48 @@ uv run medjepa probe-overlap --data-dir <ISBI14>/Train45Test90 \
   --seeds 0,1,2
 ```
 
+```sh
+uv run medjepa probe-overlap --dataset cx22 --data-dir <folder with Cx22-* and CCEDD/png_src> \
+  --output-dir runs/s0_overlap_probe_cx22 \
+  --encoders google/siglip2-base-patch16-384,google/siglip2-so400m-patch14-384,facebook/dinov2-base,google/medsiglip-448 \
+  --seeds 0,1,2
+```
+
 Defaults: 400 train and 200 test samples per bin per seed. Each seed redraws the cell split (40% of source images held out) and the samples. Results go to `runs/<name>/results.json`, embeddings to `runs/<name>/embeddings_<encoder>_seed<n>.npz`, and a preview grid to `preview.png` (all kept out of git).
 
-### Results (2026-12-25)
+### Results on Cx22 (2026-12-25)
 
-Run `s0_overlap_probe_v2`, commit `18639f4`, seeds 0, 1, 2. Test pools of 42, 37, and 33 cells; 1,000 test samples per seed. Recall at 1 for the exact sample, mean and standard deviation over seeds, within each bin of 200 test samples (chance 0.005):
+Run `s0_overlap_probe_cx22`, commit `7d8e52b`, seeds 0, 1, 2. Recall at 1 for the exact sample, mean and standard deviation over seeds, within each bin of 200 test samples (chance 0.005):
+
+| Encoder | Query | Apart | 0.05-0.2 | 0.2-0.35 | 0.35-0.5 | 0.5-0.7 |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| SigLIP 2 base 384 | `full` | 0.498 ± 0.058 | 0.338 ± 0.031 | 0.347 ± 0.019 | 0.355 ± 0.022 | 0.390 ± 0.036 |
+| | `subtract` | 0.313 ± 0.010 | 0.235 ± 0.011 | 0.253 ± 0.026 | 0.202 ± 0.028 | 0.238 ± 0.010 |
+| | `ridge_full` | 0.695 ± 0.039 | 0.527 ± 0.023 | 0.507 ± 0.017 | 0.470 ± 0.007 | 0.460 ± 0.022 |
+| | `ridge_pair` | 0.898 ± 0.012 | 0.770 ± 0.027 | 0.690 ± 0.054 | 0.637 ± 0.005 | 0.607 ± 0.008 |
+| SigLIP 2 so400m 384 | `full` | 0.410 ± 0.054 | 0.367 ± 0.051 | 0.410 ± 0.008 | 0.372 ± 0.006 | 0.432 ± 0.027 |
+| | `subtract` | 0.217 ± 0.016 | 0.160 ± 0.014 | 0.243 ± 0.033 | 0.190 ± 0.033 | 0.235 ± 0.022 |
+| | `ridge_full` | 0.733 ± 0.022 | 0.598 ± 0.006 | 0.595 ± 0.029 | 0.553 ± 0.020 | 0.532 ± 0.026 |
+| | `ridge_pair` | 0.908 ± 0.014 | 0.847 ± 0.005 | 0.798 ± 0.019 | 0.760 ± 0.021 | 0.685 ± 0.004 |
+| DINOv2 base | `full` | 0.593 ± 0.033 | 0.525 ± 0.039 | 0.518 ± 0.010 | 0.487 ± 0.048 | 0.488 ± 0.031 |
+| | `subtract` | 0.580 ± 0.004 | 0.448 ± 0.019 | 0.417 ± 0.040 | 0.367 ± 0.016 | 0.348 ± 0.008 |
+| | `ridge_full` | 0.622 ± 0.026 | 0.565 ± 0.011 | 0.542 ± 0.027 | 0.465 ± 0.025 | 0.462 ± 0.002 |
+| | `ridge_pair` | 0.902 ± 0.008 | 0.780 ± 0.004 | 0.755 ± 0.043 | 0.707 ± 0.006 | 0.655 ± 0.041 |
+| MedSigLIP 448 | `full` | 0.508 ± 0.056 | 0.380 ± 0.029 | 0.397 ± 0.020 | 0.422 ± 0.020 | 0.415 ± 0.029 |
+| | `subtract` | 0.360 ± 0.011 | 0.308 ± 0.019 | 0.297 ± 0.077 | 0.277 ± 0.022 | 0.273 ± 0.014 |
+| | `ridge_full` | 0.745 ± 0.022 | 0.623 ± 0.022 | 0.587 ± 0.027 | 0.548 ± 0.028 | 0.523 ± 0.027 |
+| | `ridge_pair` | 0.960 ± 0.004 | 0.870 ± 0.011 | 0.827 ± 0.020 | 0.767 ± 0.021 | 0.682 ± 0.015 |
+
+The `without_a` control stays at chance (at most 0.032). Pooled over all 1,000 test samples per seed (chance 0.001), `ridge_full` recall at 1 is 0.484 ± 0.008 (MedSigLIP), 0.468 ± 0.012 (SigLIP 2 so400m), 0.410 ± 0.014 (DINOv2), and 0.405 ± 0.010 (SigLIP 2 base); `subtract` is 0.336 (DINOv2), 0.192 (MedSigLIP), 0.161 (SigLIP 2 base), and 0.130 (SigLIP 2 so400m).
+
+- **Additivity still fails.** `additivity_cosine` is 0.54 to 0.71 and lower at high overlap than with cells apart in every encoder; `additivity_rel_error` is 0.98 to 1.16.
+- **Zero-shot subtraction still never beats the full image**, in any encoder or bin.
+- **With many real cells, the linear predictor works, and MedSigLIP ends highest.** It beats `full` in every bin for both SigLIP 2 models and MedSigLIP; pooled, it lifts MedSigLIP from 0.323 to 0.484, the best of the four, and MedSigLIP's oracle `ridge_pair` is also the highest (0.701). For DINOv2 it helps at low overlap but falls just below `full` from 0.35 overlap and pooled (0.410 against 0.447). On ISBI 2014, with 46 to 55 training cells, it hurt DINOv2 badly and barely changed MedSigLIP. The penalty chosen is now 1e3 for every encoder and seed.
+- **The split does not look leaky.** Test-to-train nearest-neighbour cosine after centring (median 0.61 to 0.69) matches train-to-train (0.61 to 0.69).
+
+### Results on ISBI 2014 (2026-12-25)
+
+Run `s0_overlap_probe_v2`, commit `18639f4`, seeds 0, 1, 2; MedSigLIP from run `s0_overlap_probe_medsiglip` with the same code and seeds. Test pools of 42, 37, and 33 cells; 1,000 test samples per seed. Recall at 1 for the exact sample, mean and standard deviation over seeds, within each bin of 200 test samples (chance 0.005):
 
 | Encoder | Query | Apart | 0.05-0.2 | 0.2-0.35 | 0.35-0.5 | 0.5-0.7 |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -70,15 +111,23 @@ Run `s0_overlap_probe_v2`, commit `18639f4`, seeds 0, 1, 2. Test pools of 42, 37
 | | `subtract` | 0.578 ± 0.037 | 0.422 ± 0.015 | 0.342 ± 0.012 | 0.295 ± 0.014 | 0.240 ± 0.018 |
 | | `ridge_full` | 0.358 ± 0.008 | 0.257 ± 0.005 | 0.245 ± 0.023 | 0.262 ± 0.022 | 0.198 ± 0.038 |
 | | `ridge_pair` | 0.793 ± 0.006 | 0.683 ± 0.022 | 0.600 ± 0.029 | 0.513 ± 0.015 | 0.440 ± 0.044 |
+| MedSigLIP 448 | `full` | 0.460 ± 0.032 | 0.305 ± 0.054 | 0.297 ± 0.014 | 0.330 ± 0.025 | 0.273 ± 0.006 |
+| | `subtract` | 0.258 ± 0.035 | 0.190 ± 0.004 | 0.192 ± 0.016 | 0.193 ± 0.014 | 0.170 ± 0.023 |
+| | `ridge_full` | 0.482 ± 0.027 | 0.362 ± 0.012 | 0.308 ± 0.015 | 0.340 ± 0.016 | 0.282 ± 0.045 |
+| | `ridge_pair` | 0.847 ± 0.013 | 0.728 ± 0.049 | 0.635 ± 0.011 | 0.607 ± 0.028 | 0.528 ± 0.008 |
 
-The `without_a` control stays at chance (at most 0.015) everywhere. Pooled over all 1,000 test samples, `subtract` recall at 1 is 0.232 (DINOv2), 0.106 (SigLIP 2 base), and 0.067 (SigLIP 2 so400m); chance there is 0.001.
+The `without_a` control stays at chance (at most 0.015) everywhere. Pooled over all 1,000 test samples, `subtract` recall at 1 is 0.232 (DINOv2), 0.106 (SigLIP 2 base), 0.092 (MedSigLIP), and 0.067 (SigLIP 2 so400m); chance there is 0.001.
 
-- **Additivity fails even after removing the offset.** With `mu` removed, `additivity_cosine` is 0.51 to 0.57 and `additivity_rel_error` 1.09 to 1.13 for all three encoders, and both get worse as overlap grows (DINOv2: 0.66 to 0.50 cosine). The shared component explained the high raw cosines, but not the failure of the sum.
+- **Additivity fails even after removing the offset.** With `mu` removed, `additivity_cosine` is 0.51 to 0.57 and `additivity_rel_error` 1.09 to 1.13 for SigLIP 2 and DINOv2 (MedSigLIP: 0.47 to 0.51 cosine), and both get worse as overlap grows (DINOv2: 0.66 to 0.50 cosine). The shared component explained the high raw cosines, but not the failure of the sum.
 - **Zero-shot subtraction never beats the full image.** In DINOv2 the two tie when cells do not touch (0.578 against 0.567) and subtraction falls behind with overlap (0.240 against 0.357 at 0.5 to 0.7). In SigLIP 2, subtraction is about half of `full` in every bin.
 - **A linear predictor from the full image helps SigLIP 2 base and hurts DINOv2.** SigLIP 2 base: 0.457 against 0.340 at 0.5 to 0.7 overlap. DINOv2: 0.198 against 0.357. The penalty is chosen by mean cosine on held-out cells, and with 46 to 55 training cells the chosen penalty (1e4 for DINOv2) pulls predictions toward the average cell, which loses the detail that tells one cell from another. A trained predictor needs more cells and a retrieval-aware loss, such as the queue InfoNCE loss CD-JEPA v8 used for its predictor.
 - **The oracle pair predictor sets the reference:** 0.44 to 0.55 at 0.5 to 0.7 overlap.
 - **The split does not look leaky at the encoder level.** Each test cell's nearest training cell (cells drawn upright on a plain background) has median cosine 0.52 to 0.56 after centring. That is about as close as training cells are to each other (0.47 to 0.54).
 
-What this means for E1: the frozen spaces are not additive for overlapping cells, so the CD-JEPA equation will not come for free. Either a trained context encoder and projection make it hold, with the target space kept frozen for the MedGemma readout as CD-JEPA keeps SONAR frozen, or E1 drops the equation and trains only a hidden-cell predictor. ISBI 2014 has 88 usable cells, which is too few for either; E1 needs a larger cell source.
+### What this means for E1
 
-Limits: three seeds over at most 42 test cells per seed; the challenge built every image from a small set of real cells; cells cover a small part of the 384 x 384 canvas. MedSigLIP is not yet measured (its terms are not accepted yet).
+The frozen spaces are not additive for overlapping cells, so the CD-JEPA equation will not come for free. Either a trained context encoder and projection make it hold, with the target space kept frozen for the MedGemma readout as CD-JEPA keeps SONAR frozen, or E1 drops the equation and trains only a hidden-cell predictor.
+
+Cx22 settles the target space: MedSigLIP has the best full-image linear predictor and the best oracle, and it is the space MedGemma 1 and 1.5 read. E1 trains on Cx22 in MedSigLIP space. To count as worth building, a predictor that sees only the full image must clearly beat MedSigLIP's `ridge_full` at 0.5 to 0.7 overlap (0.523 ± 0.027) over three seeds, and should approach the oracle `ridge_pair` (0.682).
+
+Limits: the composites are synthetic (real cells, generated overlaps); the ISBI 2014 numbers rest on at most 42 test cells per seed; cells cover a small part of the 384 x 384 canvas.
