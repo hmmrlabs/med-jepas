@@ -45,5 +45,9 @@ def test_readout_label_and_overlap():
 
     answer = "Clear cytoplasm.\n\nThe most likely cell type is a **Superficial squamous cell**."
     assert label(answer) == "superficial squamous cell"
+    assert label("Irregular nucleus. Most consistent with a **atypical squamous cell**.") == (
+        "atypical squamous cell"
+    )
+    assert label("No pick here.") == ""
     assert overlap_f1("a small round nucleus", "a small round nucleus") == 1.0
     assert overlap_f1("cytoplasm", "nucleus") == 0.0

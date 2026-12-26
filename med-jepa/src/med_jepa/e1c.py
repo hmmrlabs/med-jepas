@@ -161,9 +161,15 @@ def stream(cells: list[Cell], pool: np.ndarray, cfg: E1cConfig):
 
 
 def label(answer: str) -> str:
-    """The cell type MedGemma names after "most likely cell type is", normalized."""
-    found = re.search(r"most likely cell type is\s*(.+?)(?:[.\n]|$)", answer, re.IGNORECASE)
-    text = found.group(1) if found else answer.splitlines()[-1] if answer else ""
+    """The cell type MedGemma names, normalized: the last bolded term (MedGemma bolds its pick
+    whether it writes "the most likely cell type is" or "most consistent with"), else the text
+    after "most likely cell type is", else empty."""
+    bold = re.findall(r"\*\*(.+?)\*\*", answer)
+    if bold:
+        text = bold[-1]
+    else:
+        found = re.search(r"most likely cell type is\s*(.+?)(?:[.\n]|$)", answer, re.IGNORECASE)
+        text = found.group(1) if found else ""
     text = re.sub(r"[*_`]", "", text).strip().lower()
     return re.sub(r"^(an?|the)\s+", "", text).strip(" .")
 

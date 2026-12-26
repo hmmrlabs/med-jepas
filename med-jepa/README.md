@@ -7,8 +7,8 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 | Stage | Question | Status |
 | :--- | :--- | :--- |
 | S0 overlap probe | Does `full - without_A ~ only_A` already hold in frozen encoder spaces, with no training? | No for all four encoders, on ISBI 2014 and Cx22 (3 seeds). On Cx22, a linear predictor from the full image does best in MedSigLIP space |
-| E1 | Train a predictor for the hidden cell in MedSigLIP space; compare with no predictor and a masked autoencoder (MAE) | Queued (queue InfoNCE and cosine loss, 3 seeds); design in [docs/e1-e3-plan.md](docs/e1-e3-plan.md) |
-| E1c | Fine-tune MedSigLIP last 4 blocks with the E1 objective and a distillation guardrail, then swap them into MedGemma 1.5 | Queued |
+| E1 | Train a predictor for the hidden cell in MedSigLIP space; compare with no predictor and a masked autoencoder (MAE) | Done: clears the bar. R@1 0.853 ± 0.019 at 0.5 to 0.7 overlap against 0.603 for `ridge_full` (3 seeds); see [E1](#e1-hidden-cell-predictor-in-frozen-medsiglip-space-2026-12-25) |
+| E1c | Fine-tune MedSigLIP last 4 blocks with the E1 objective and a distillation guardrail, then swap them into MedGemma 1.5 | Done (1 seed): retrieval holds with almost no token drift, but the swap makes MedGemma's answers less like its clean-cell answers; see [E1c](#e1c-tuned-medsiglip-swapped-into-medgemma-15-2026-12-25) |
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
 | E3 | MedGemma reads out predicted embeddings as findings text | Planned |
 
@@ -132,3 +132,37 @@ The frozen spaces are not additive for overlapping cells, so the CD-JEPA equatio
 Cx22 settles the target space: MedSigLIP has the best full-image linear predictor and the best oracle, and it is the space MedGemma 1 and 1.5 read. E1 trains on Cx22 in MedSigLIP space. To count as worth building, a predictor that sees only the full image must clearly beat MedSigLIP's `ridge_full` at 0.5 to 0.7 overlap (0.523 ± 0.027) over three seeds, and should approach the oracle `ridge_pair` (0.682).
 
 Limits: the composites are synthetic (real cells, generated overlaps); the ISBI 2014 numbers rest on at most 42 test cells per seed; cells cover a small part of the 384 x 384 canvas.
+
+## E1: hidden-cell predictor in frozen MedSigLIP space (2026-12-25)
+
+Cx22, MedSigLIP-448 frozen, 3 seeds, 15,000 training composites per seed (3,000 per overlap bin), 200 test composites per bin from held-out slides. The predictor reads the full composite's 16 x 16 token grid and cell A's box and predicts the standardized `c(only_A)`. Recall at 1 is over the 200 candidates in the bin (chance 0.005), and over all 1,000 test samples for "all" (chance 0.001). The ridge baselines are refitted on the same 15,000 samples, so they are higher than in S0.
+
+| Query | apart | 0.05-0.20 | 0.20-0.35 | 0.35-0.50 | 0.50-0.70 | all |
+|---|---|---|---|---|---|---|
+| predictor, MSE + InfoNCE | **0.990** | **0.957** | **0.935** | **0.878** | **0.853 ± 0.019** | **0.838 ± 0.006** |
+| predictor, cosine | 0.980 | 0.923 | 0.892 | 0.782 | 0.757 ± 0.012 | 0.752 ± 0.008 |
+| ridge_full | 0.852 | 0.727 | 0.707 | 0.652 | 0.603 ± 0.006 | 0.586 ± 0.015 |
+| ridge_pair (sees both clean cells) | 0.988 | 0.938 | 0.907 | 0.850 | 0.775 ± 0.020 | 0.802 ± 0.019 |
+| full (no predictor) | 0.525 | 0.407 | 0.425 | 0.427 | 0.433 | 0.333 |
+
+- The predictor clears the bar: at 0.5 to 0.7 overlap it beats `ridge_full` by 0.25 over three seeds, and it beats the `ridge_pair` oracle in every bin.
+- The InfoNCE term matters, as in CD-JEPA v8: pure cosine loss loses 0.10 at heavy overlap.
+- Position leak check: a ridge from cell A's box alone reaches 0.015 at 0.5 to 0.7 (chance 0.005), and adding the box to `ridge_full` adds about 0.02. The gain comes from the token grid, not from knowing where the cell is.
+
+## E1c: tuned MedSigLIP swapped into MedGemma 1.5 (2026-12-25)
+
+One seed. The last 4 MedSigLIP blocks were trained for 3,000 steps of 32 fresh composites with the E1 loss and a distillation guardrail (token cosine to the frozen tower), then loaded into MedGemma 1.5's vision tower.
+
+- Retrieval: R@1 0.885 at 0.5 to 0.7 overlap and 0.877 over all samples, against 0.853 and 0.838 for frozen E1. This is one seed, and E1c saw about six times more composites, so the gain over frozen E1 is not established.
+- Drift: mean token cosine to the original tower is 0.997 on full composites (minimum 0.993) and 0.998 on clean cells.
+- MedGemma readout, 60 test samples at 0.35 to 0.7 overlap. Each answer is compared with the original tower's answer on the clean cell A (the reference). The label is the bolded cell type in the answer.
+
+| Tower, image | label matches reference | word F1 with reference |
+|---|---|---|
+| original, full composite | 0.53 | 0.73 |
+| swapped, full composite | 0.37 | 0.69 |
+| swapped, clean cell A | 0.62 | 0.80 |
+
+- The swap does not move MedGemma's answers toward the clean-cell answer; it moves them away. Even on the clean cell, the swapped tower changes the label in 38% of cases, although the tokens change by less than 0.3% in cosine.
+- So MedGemma's answers on these images are fragile: a near-invisible token change flips the named cell type. Its labels are also not meaningful here (Cx22 has no diagnoses, and MedGemma names "squamous cell carcinoma" for over half of the clean cells).
+- What this means: hidden-cell information can be put into MedSigLIP's tokens with almost no drift, but swapping the tower is not a way to get it into MedGemma's answers. E3 should inject the predicted cell as extra tokens (the CD-JEPA v8 prefix-token result), with the original tower left in place, and should score against a task with real labels.
