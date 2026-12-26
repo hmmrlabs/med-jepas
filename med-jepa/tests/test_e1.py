@@ -38,3 +38,12 @@ def test_losses_are_zero_or_small_for_perfect_predictions():
     t = torch.randn(6, 5)
     assert predictor_loss("cosine", None, t, t, None) < 1e-6
     assert predictor_loss("mse", None, t, t, None) < 1e-6
+
+
+def test_readout_label_and_overlap():
+    from med_jepa.e1c import label, overlap_f1
+
+    answer = "Clear cytoplasm.\n\nThe most likely cell type is a **Superficial squamous cell**."
+    assert label(answer) == "superficial squamous cell"
+    assert overlap_f1("a small round nucleus", "a small round nucleus") == 1.0
+    assert overlap_f1("cytoplasm", "nucleus") == 0.0

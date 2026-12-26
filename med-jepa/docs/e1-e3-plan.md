@@ -46,3 +46,14 @@ Checked on 2026-12-25: MedGemma 1.5's vision tower is MedSigLIP. All 436 vision 
 ## E3: MedGemma readout
 
 Prompts ask MedGemma 1.5 to describe and classify the cell. Four inputs per sample: the isolated true crop of A (reference), the full composite, the E1 prediction, and a shuffled prediction (control). Cx22 has no cell-type labels, so the measure is agreement with MedGemma's own answer on the true crop: same label, and text similarity of the descriptions. This mirrors v8's generated-text SONAR round trip. The prediction should agree with the reference clearly more than the full composite does, and the shuffled control should not.
+
+## E1c: swap a JEPA-tuned tower into MedGemma
+
+The literal version of "replace the VLM's image encoder with the JEPA": since MedGemma 1.5's tower is MedSigLIP, fine-tune MedSigLIP itself with the hidden-cell objective and load the result into MedGemma, leaving the language model untouched. This is the cell analogue of CD-JEPA's `v8_v3_joint_fixed` (last 4 ViT blocks unfrozen, guardrail on), with one change: the guardrail is distillation to the frozen tower, because here the tokens must stay readable by a language model that was trained on the original ones.
+
+- Student: frozen MedSigLIP trunk plus a trainable copy of its last 4 blocks and final norm. Teacher: the same tower, frozen, which also gives the hidden-cell target.
+- Loss: the E1 predictor loss on the student's full-image tokens, plus `guard = mean(1 - cos(T_student, T_teacher))` over tokens on both the full composite and the clean single cell, weight 1.
+- Data: fresh composites every step, since the tokens change as the student trains.
+- Swap: the student's 4 blocks and norm replace the last 4 blocks and norm of MedGemma 1.5's vision tower; MedGemma keeps its 896 x 896 position table.
+- Measures: (1) S0 retrieval on the S0 test samples, against E1 with the tower frozen; (2) token drift, student against original tower on test images; (3) MedGemma readout on 60 heavy-overlap test samples: the answer on the full composite through the original tower and through the swapped tower, each compared with the original tower's answer on the true cell (cell-type label match and word overlap), plus the swapped tower on the true cell to check that ordinary reading survives.
+- Worth keeping if retrieval beats frozen E1, drift stays small (token cosine near 1 on clean cells), and the swapped tower's answers on the full composite move toward the reference without the clean answers moving away from it.

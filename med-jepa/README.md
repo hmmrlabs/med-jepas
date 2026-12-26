@@ -7,7 +7,8 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 | Stage | Question | Status |
 | :--- | :--- | :--- |
 | S0 overlap probe | Does `full - without_A ~ only_A` already hold in frozen encoder spaces, with no training? | No for all four encoders, on ISBI 2014 and Cx22 (3 seeds). On Cx22, a linear predictor from the full image does best in MedSigLIP space |
-| E1 | Train a predictor for the hidden cell in MedSigLIP space; compare with no predictor and a masked autoencoder (MAE) | Planned; design in [docs/e1-e3-plan.md](docs/e1-e3-plan.md) |
+| E1 | Train a predictor for the hidden cell in MedSigLIP space; compare with no predictor and a masked autoencoder (MAE) | Queued (queue InfoNCE and cosine loss, 3 seeds); design in [docs/e1-e3-plan.md](docs/e1-e3-plan.md) |
+| E1c | Fine-tune MedSigLIP last 4 blocks with the E1 objective and a distillation guardrail, then swap them into MedGemma 1.5 | Queued |
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
 | E3 | MedGemma reads out predicted embeddings as findings text | Planned |
 

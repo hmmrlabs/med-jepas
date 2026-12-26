@@ -2,6 +2,7 @@ import argparse
 from pathlib import Path
 
 from med_jepa.e1 import LOSSES, E1Config, run_e1
+from med_jepa.e1c import E1cConfig, run_e1c
 from med_jepa.probe import DEFAULT_ENCODERS, ProbeConfig, run_probe
 
 
@@ -38,7 +39,37 @@ def main() -> None:
     e1.add_argument("--seeds", default="0,1,2")
     e1.add_argument("--workers", type=int, default=8)
     e1.add_argument("--device", default="cuda")
+    e1c = commands.add_parser(
+        "train-e1c", help="E1c: fine-tune MedSigLIP's last blocks, then swap them into MedGemma"
+    )
+    e1c.add_argument("--data-dir", type=Path, required=True)
+    e1c.add_argument("--dataset", choices=["isbi14", "cx22"], default="cx22")
+    e1c.add_argument("--output-dir", type=Path, default=Path("runs/e1c"))
+    e1c.add_argument("--unfreeze", type=int, default=4)
+    e1c.add_argument("--guard-weight", type=float, default=1.0)
+    e1c.add_argument("--steps", type=int, default=3000)
+    e1c.add_argument("--batch-size", type=int, default=32)
+    e1c.add_argument("--test-per-bin", type=int, default=200)
+    e1c.add_argument("--readout-per-bin", type=int, default=30)
+    e1c.add_argument("--seed", type=int, default=0)
+    e1c.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    if args.command == "train-e1c":
+        run_e1c(
+            E1cConfig(
+                data_dir=args.data_dir,
+                output_dir=args.output_dir,
+                dataset=args.dataset,
+                unfreeze=args.unfreeze,
+                guard_weight=args.guard_weight,
+                steps=args.steps,
+                batch_size=args.batch_size,
+                test_per_bin=args.test_per_bin,
+                readout_per_bin=args.readout_per_bin,
+                seed=args.seed,
+                device=args.device,
+            )
+        )
     if args.command == "train-e1":
         run_e1(
             E1Config(
