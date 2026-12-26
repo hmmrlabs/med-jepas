@@ -169,6 +169,7 @@ class Sample:
     cell_a: str
     cell_b: str
     ratio: float
+    box_a: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)  # x1, y1, x2, y2 in [0, 1]
 
 
 def make_sample(
@@ -208,5 +209,13 @@ def make_sample(
                 cell_a=cell_a.source,
                 cell_b=cell_b.source,
                 ratio=ratio,
+                box_a=box(a_mask),
             )
     return None
+
+
+def box(mask: np.ndarray) -> tuple[float, float, float, float]:
+    """The mask's bounding box as fractions of the canvas: x1, y1, x2, y2."""
+    rows, cols = np.nonzero(mask)
+    h, w = mask.shape
+    return (cols.min() / w, rows.min() / h, (cols.max() + 1) / w, (rows.max() + 1) / h)
