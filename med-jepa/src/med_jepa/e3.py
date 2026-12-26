@@ -31,7 +31,7 @@ CANVAS = 384
 CX22_CELL = 84  # median long side of a Cx22 cell, in canvas pixels
 CRIC_NORMAL = "Negative for intraepithelial lesion"
 HERLEV_NORMAL = {"normal_superficiel", "normal_intermediate", "normal_columnar"}
-INPUTS = ("pooled", "box", "predictor", "box+pred")
+INPUTS = ("pooled", "box", "box+pooled", "predictor", "box+pred")
 
 
 @dataclass
@@ -51,7 +51,8 @@ class E3Config:
     cric_dir: Path | None = None
     sipakmed_dir: Path | None = None
     herlev_dir: Path | None = None
-    predictor_dir: Path = Path("runs/e1_infonce")
+    predictor_dir: Path | None = Path("runs/e1_infonce")  # None: no predictor columns
+    tower: Path | None = None  # a slide-JEPA student checkpoint replacing the last blocks (E4)
     encoder: str = "google/medsiglip-448"
     seeds: list[int] = field(default_factory=lambda: [0, 1, 2])
     cric_windows: list[int] = field(default_factory=lambda: [256, 384, 512])
@@ -136,7 +137,9 @@ def load_herlev(root: Path) -> list[LabelledCell]:
     return cells
 
 
-def window(image: np.ndarray, cell: LabelledCell, size: int | None) -> tuple[np.ndarray, tuple]:
+def window(
+    image: np.ndarray, cell: LabelledCell, size: int | None, canvas: int = CANVAS
+) -> tuple[np.ndarray, tuple]:
     """A square window around the cell, resized to the canvas, and the cell's box as fractions of
     it. On a slide the window is shifted to stay inside the image, so a cell near the edge sits
     off-centre rather than next to mirrored copies of real cells. `size=None` is for a single
@@ -156,7 +159,7 @@ def window(image: np.ndarray, cell: LabelledCell, size: int | None) -> tuple[np.
     padded[:] = np.median(border, axis=0).astype(image.dtype)
     padded[pad : pad + h, pad : pad + w] = image
     crop = padded[y0 + pad : y0 + pad + side, x0 + pad : x0 + pad + side]
-    out = np.asarray(Image.fromarray(crop).resize((CANVAS, CANVAS), Image.Resampling.BILINEAR))
+    out = np.asarray(Image.fromarray(crop).resize((canvas, canvas), Image.Resampling.BILINEAR))
     if cell.box is None:
         half = CX22_CELL / CANVAS / 2
         u, v = (cx - x0) / side, (cy - y0) / side
@@ -309,11 +312,13 @@ def probe(
 
 
 def features_for(data: dict, seed: int, cfg: E3Config, dim: int) -> dict[str, np.ndarray]:
-    pred = predict(
-        data["tokens"], data["box"], cfg.predictor_dir / f"predictor_seed{seed}.pt", dim, cfg.device
-    )
     box = box_pool(data["tokens"], data["box"], cfg.grid)
-    return {"pooled": data["pooled"], "box": box, "predictor": pred, "box+pred": np.c_[box, pred]}
+    out = {"pooled": data["pooled"], "box": box, "box+pooled": np.c_[box, data["pooled"]]}
+    if cfg.predictor_dir is not None:
+        weights = cfg.predictor_dir / f"predictor_seed{seed}.pt"
+        pred = predict(data["tokens"], data["box"], weights, dim, cfg.device)
+        out.update({"predictor": pred, "box+pred": np.c_[box, pred]})
+    return out
 
 
 def run_gate(cfg: E3Config) -> dict:
@@ -321,6 +326,10 @@ def run_gate(cfg: E3Config) -> dict:
     cache = cfg.output_dir / "cache"
     cache.mkdir(exist_ok=True)
     encoder = TokenEncoder(cfg.encoder, cfg.device, cfg.grid)
+    if cfg.tower is not None:
+        from med_jepa.slide_jepa import load_student
+
+        load_student(encoder.vision, cfg.tower)
     results: dict = {"config": json.loads(json.dumps(asdict(cfg), default=str))}
 
     datasets = {}
@@ -408,7 +417,7 @@ def herlev_transfer(cfg: E3Config, encoder: TokenEncoder, cache: Path, results: 
         a = features_for(train_data, seed, cfg, encoder.dim)
         b = features_for(test_data, seed, cfg, encoder.dim)
         row = {}
-        for name in INPUTS:
+        for name in a:
             best = None
             for decay in (1e-4, 1e-3, 1e-2, 1e-1):
                 model = fit_probe(a[name][sides == 0], y_train[sides == 0], 2, decay, cfg.device)
@@ -431,6 +440,8 @@ def summarize(results: dict) -> dict:
         for size, per_seed in results[name]["by_window"].items():
             for task in ("multiclass", "abnormal"):
                 for inp in INPUTS:
+                    if inp not in per_seed[next(iter(per_seed))][task]:
+                        continue
                     for key in ("balanced_acc", "val_balanced_acc", "crowded", "isolated"):
                         vals = [per_seed[s][task][inp].get(key) for s in per_seed]
                         vals = [v for v in vals if v is not None]
@@ -441,7 +452,10 @@ def summarize(results: dict) -> dict:
                             )
     if "herlev_transfer" in results:
         h = results["herlev_transfer"]
+        seeds = [s for s in h if re.fullmatch(r"\d+", str(s))]
         for inp in INPUTS:
-            vals = [h[s][inp]["balanced_acc"] for s in h if re.fullmatch(r"\d+", str(s))]
+            if inp not in h[seeds[0]]:
+                continue
+            vals = [h[s][inp]["balanced_acc"] for s in seeds]
             out[f"herlev_transfer/{inp}/balanced_acc"] = (float(np.mean(vals)), float(np.std(vals)))
     return out

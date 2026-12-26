@@ -2,10 +2,12 @@ import argparse
 import json
 from pathlib import Path
 
+from med_jepa.adapter import AdapterConfig, run_adapter
 from med_jepa.e1 import LOSSES, E1Config, run_e1
 from med_jepa.e1c import E1cConfig, run_e1c
 from med_jepa.e3 import E3Config, run_gate, summarize
 from med_jepa.probe import DEFAULT_ENCODERS, ProbeConfig, run_probe
+from med_jepa.slide_jepa import SlideJepaConfig, run_slide_jepa
 
 
 def main() -> None:
@@ -62,10 +64,70 @@ def main() -> None:
     e3.add_argument("--sipakmed-dir", type=Path)
     e3.add_argument("--herlev-dir", type=Path)
     e3.add_argument("--predictor-dir", type=Path, default=Path("runs/e1_infonce"))
+    e3.add_argument("--no-predictor", action="store_true", help="skip the E1 predictor columns")
+    e3.add_argument("--tower", type=Path, help="slide-JEPA student checkpoint (E4)")
     e3.add_argument("--output-dir", type=Path, default=Path("runs/e3_gate"))
     e3.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     e3.add_argument("--device", default="cuda")
+    sj = commands.add_parser(
+        "train-slide-jepa", help="E4 arm 1: I-JEPA on unlabelled slides, MedSigLIP's last blocks"
+    )
+    sj.add_argument("--ccedd-dir", type=Path)
+    sj.add_argument("--cric-dir", type=Path)
+    sj.add_argument("--sipakmed-dir", type=Path)
+    sj.add_argument("--output-dir", type=Path, default=Path("runs/e4_slide_jepa"))
+    sj.add_argument("--steps", type=int, default=3000)
+    sj.add_argument("--batch-size", type=int, default=32)
+    sj.add_argument("--guard-weight", type=float, default=0.1)
+    sj.add_argument("--seed", type=int, default=0)
+    sj.add_argument("--device", default="cuda")
+    ad = commands.add_parser(
+        "e4-adapter", help="E4: a look-here token for frozen MedGemma 1.5 on CRIC, per arm"
+    )
+    ad.add_argument("--cric-dir", type=Path, required=True)
+    ad.add_argument("--output-dir", type=Path, default=Path("runs/e4_adapter"))
+    ad.add_argument(
+        "--box-cache",
+        action="append",
+        default=[],
+        metavar="ARM=NPZ",
+        help="an E3 gate cache of CRIC windows at --window, giving that arm's box tokens",
+    )
+    ad.add_argument("--window", type=int, default=512)
+    ad.add_argument("--steps", type=int, default=1000)
+    ad.add_argument("--batch-size", type=int, default=8)
+    ad.add_argument("--eval-every", type=int, default=250)
+    ad.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    ad.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    if args.command == "train-slide-jepa":
+        run_slide_jepa(
+            SlideJepaConfig(
+                output_dir=args.output_dir,
+                ccedd_dir=args.ccedd_dir,
+                cric_dir=args.cric_dir,
+                sipakmed_dir=args.sipakmed_dir,
+                steps=args.steps,
+                batch_size=args.batch_size,
+                guard_weight=args.guard_weight,
+                seed=args.seed,
+                device=args.device,
+            )
+        )
+    if args.command == "e4-adapter":
+        run_adapter(
+            AdapterConfig(
+                cric_dir=args.cric_dir,
+                output_dir=args.output_dir,
+                box_caches={k: Path(v) for k, v in (x.split("=", 1) for x in args.box_cache)},
+                window=args.window,
+                steps=args.steps,
+                batch_size=args.batch_size,
+                eval_every=args.eval_every,
+                seeds=args.seeds,
+                device=args.device,
+            )
+        )
     if args.command == "e3-gate":
         results = run_gate(
             E3Config(
@@ -73,7 +135,8 @@ def main() -> None:
                 cric_dir=args.cric_dir,
                 sipakmed_dir=args.sipakmed_dir,
                 herlev_dir=args.herlev_dir,
-                predictor_dir=args.predictor_dir,
+                predictor_dir=None if args.no_predictor else args.predictor_dir,
+                tower=args.tower,
                 seeds=args.seeds,
                 device=args.device,
             )

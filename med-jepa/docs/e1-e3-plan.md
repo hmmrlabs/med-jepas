@@ -89,3 +89,18 @@ E1 shows the predictor recovers a hidden cell in synthetic composites. E3 asks w
 ### E3 gate outcome (2026-12-26)
 
 The gate failed: on CRIC, SIPaKMeD and the Herlev transfer, the predictor's output scores below the box-pooled frozen tokens (CRIC 6 classes 0.585 against 0.681; crowded cells 0.581 against 0.665), and adding it to them does not help. The MedGemma stage does not run with the predictor. Results in the README.
+
+## E4: a slide JEPA against a plain location token, read through MedGemma (plan, 2026-12-26)
+
+The E3 gate showed that a predictor trained on synthetic composites loses class information. E4 runs two arms side by side, scored the same way.
+
+- **Arm 1, slide JEPA.** MedSigLIP's last 4 blocks are trained on real, unlabelled slides with an I-JEPA objective. The student sees only a context block of the window, and a narrow predictor predicts the frozen tower's tokens at 4 hidden target blocks. The targets come from the frozen original tower, so there is no collapse and no EMA. A light guardrail, `0.1 * mean(1 - cos)` against the frozen tower on the full window, limits drift. At test time the student tower reads the whole window, as in I-JEPA. The JEPA's contribution is a better tower, not a predictor output.
+- **Arm 2, location token without a JEPA.** MedGemma 1.5 gets one extra "look here" token, built by an adapter from the box-pooled frozen MedSigLIP tokens of the cell. The LLM and towers stay frozen. Only the adapter is trained, on CRIC labels.
+
+### Design decisions, fixed before any result
+
+1. **Pretraining slides.** These are the 686 CCEDD slides, plus the CRIC and SIPaKMeD slides that are in no seed's test split (seeds 0 to 2 of the E3 split). No labels are used. Herlev is not used. Windows are 256 to 810 source px (log-uniform), resized to 384, with random flips and 90-degree turns. 3000 steps of 32 windows.
+2. **Linear gate for arm 1.** This is the E3 gate with the student tower: same cells, windows, splits, seeds and probe. Arm 1 passes if the student's box tokens beat the frozen box tokens on CRIC 6 classes (best window) by more than the seed spread, and are not worse on the Herlev transfer. `box+pooled` is added as a control column for both towers.
+3. **One MedGemma harness for both arms.** The window is the CRIC 512 px window, sent to MedGemma at 896. The prompt lists the six Bethesda classes as options A to F. The model turn is opened with "Answer:", and the answer is read from the logits of the six letter tokens at the next position (98% of the next-token mass in a smoke test). Zero-shot MedGemma picks only B or C on a 40-cell smoke sample, so the zero-shot row is expected near chance. The adapter output is added to the embedding of the word "cell" in the prompt. Its last layer starts at zero, so at step 0 every arm equals the zero-shot model. Training is cross-entropy over the six letters with class-balanced weights. Each arm uses the same steps (1000), batch (8, class-balanced sampling) and learning rate, and the checkpoint is chosen on validation balanced accuracy.
+4. **Arms.** The arms are: zero-shot; constant token (label training with no cell information); box token from the frozen tower (arm 2); box token from the arm 1 student tower. Splits are the E3 slide splits, seeds 0 to 2. The CRIC linear probe on frozen box tokens (0.681) is shown as a reference line.
+5. **Reading.** If box beats constant by at least 0.03, the location token helps MedGemma. If the student box token beats the frozen box token by more than the seed spread, the slide JEPA helps MedGemma. CRIC is the primary result; SIPaKMeD is not used in the MedGemma stage because whole-slide labels let context give the class away.
