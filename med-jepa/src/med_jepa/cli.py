@@ -1,8 +1,10 @@
 import argparse
+import json
 from pathlib import Path
 
 from med_jepa.e1 import LOSSES, E1Config, run_e1
 from med_jepa.e1c import E1cConfig, run_e1c
+from med_jepa.e3 import E3Config, run_gate, summarize
 from med_jepa.probe import DEFAULT_ENCODERS, ProbeConfig, run_probe
 
 
@@ -53,7 +55,34 @@ def main() -> None:
     e1c.add_argument("--readout-per-bin", type=int, default=30)
     e1c.add_argument("--seed", type=int, default=0)
     e1c.add_argument("--device", default="cuda")
+    e3 = commands.add_parser(
+        "e3-gate", help="E3 gate: linear probes for real cell classes on the frozen E1 predictor"
+    )
+    e3.add_argument("--cric-dir", type=Path)
+    e3.add_argument("--sipakmed-dir", type=Path)
+    e3.add_argument("--herlev-dir", type=Path)
+    e3.add_argument("--predictor-dir", type=Path, default=Path("runs/e1_infonce"))
+    e3.add_argument("--output-dir", type=Path, default=Path("runs/e3_gate"))
+    e3.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    e3.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    if args.command == "e3-gate":
+        results = run_gate(
+            E3Config(
+                output_dir=args.output_dir,
+                cric_dir=args.cric_dir,
+                sipakmed_dir=args.sipakmed_dir,
+                herlev_dir=args.herlev_dir,
+                predictor_dir=args.predictor_dir,
+                seeds=args.seeds,
+                device=args.device,
+            )
+        )
+        summary = summarize(results)
+        (args.output_dir / "summary.json").write_text(json.dumps(summary, indent=1))
+        for key, (mean, sd) in summary.items():
+            if key.endswith("/balanced_acc"):
+                print(f"{key}: {mean:.3f} +- {sd:.3f}")
     if args.command == "train-e1c":
         run_e1c(
             E1cConfig(
