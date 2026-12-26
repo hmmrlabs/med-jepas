@@ -10,7 +10,7 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 | E1 | Train a predictor for the hidden cell in MedSigLIP space; compare with no predictor and a masked autoencoder (MAE) | Done: clears the bar. R@1 0.853 ± 0.019 at 0.5 to 0.7 overlap against 0.603 for `ridge_full` (3 seeds); see [E1](#e1-hidden-cell-predictor-in-frozen-medsiglip-space-2026-12-25) |
 | E1c | Fine-tune MedSigLIP last 4 blocks with the E1 objective and a distillation guardrail, then swap them into MedGemma 1.5 | Done (1 seed): retrieval holds with little token drift, but the swap does not make MedGemma's answers more like its clean-cell answers; see [E1c](#e1c-tuned-medsiglip-swapped-into-medgemma-15-2026-12-25) |
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
-| E3 | MedGemma reads out predicted embeddings as findings text | Planned |
+| E3 | MedGemma reads out predicted embeddings as findings text | Gate failed: on real labelled cells (CRIC, SIPaKMeD, Herlev) the predictor's output holds less class information than frozen tokens in the cell's box, so the MedGemma stage is not run with it; see [E3 gate](#e3-gate-does-the-predictor-carry-real-class-information-2026-12-26) |
 
 ## S0: zero-shot overlap probe
 
@@ -167,3 +167,20 @@ One seed. The last 4 MedSigLIP blocks were trained for 3,000 steps of 32 fresh c
 - The swap does not move MedGemma's answers toward the clean-cell answer, and may move them away: of the 60 samples, it changes 6 labels to match the reference and 16 away from it (one seed, exact-string labels that count "atypical squamous cell carcinoma" and "squamous cell carcinoma" as different). Even on the clean cell, the swapped tower changes the label in 38% of cases.
 - MedGemma's named cell type is fragile on these images: soft tokens at 0.986 cosine already flip a third of the labels. The labels are also not meaningful here (Cx22 has no diagnoses, and MedGemma names "squamous cell carcinoma" for over half of the clean cells).
 - What this means: hidden-cell information can be put into MedSigLIP's tokens with little drift, but this tower swap does not get it into MedGemma's answers. A second try would guard the projected soft tokens, not the vision tokens, since the projector amplifies drift. The more direct route for E3 is to inject the predicted cell as extra tokens (the CD-JEPA v8 prefix-token result) with the original tower left in place, scored on a task with real labels.
+
+## E3 gate: does the predictor carry real class information? (2026-12-26)
+
+Linear probes (class-balanced logistic regression, weight decay chosen on validation) for each labelled cell's class, on frozen MedSigLIP-448 features of a window around the cell, cut at the cell scale E1 trained on. Splits are by slide (60 / 20 / 20), 3 seeds, each seed using the matching E1 predictor seed. Balanced accuracy on test; chance is 1/6 for CRIC, 1/5 for SIPaKMeD, 1/2 for normal against abnormal. Design: [docs/e1-e3-plan.md](docs/e1-e3-plan.md).
+
+| Data and task | pooled window | box tokens | predictor | box + predictor |
+|---|---|---|---|---|
+| CRIC, 6 Bethesda classes (512 px window) | 0.649 | **0.681 ± 0.016** | 0.585 ± 0.007 | 0.659 ± 0.016 |
+| CRIC, 6 classes, crowded cells (384 px) | 0.650 | **0.665** | 0.581 | 0.647 |
+| CRIC, normal against abnormal (384 px) | 0.879 | 0.901 ± 0.007 | 0.875 ± 0.021 | 0.903 ± 0.010 |
+| SIPaKMeD, 5 classes | 0.964 | **0.975 ± 0.003** | 0.917 ± 0.011 | 0.965 ± 0.007 |
+| Herlev, normal against abnormal, probe trained on CRIC | **0.772** | 0.610 | 0.605 | 0.623 |
+
+- The gate fails. The predictor output carries less class information than the frozen tokens inside the cell's box, on every dataset and task, crowded cells included. Adding it to the box tokens lowers the 6-class score and ties on normal against abnormal (0.903 against 0.901).
+- So the MedGemma stage of E3 is not run with the predictor: an adapter cannot pass on information the predictor's output does not hold.
+- Why, most likely: the predictor squeezes the window into one vector trained to match the pooled embedding of a clean Cx22 cell, which is good for telling cells apart (E1) but drops detail the class needs. It also never saw real slides or real overlaps.
+- Caveats: CRIC cells have a fixed-size pseudo-box around the nucleus; SIPaKMeD labels whole slides (every slide has one class), so context alone gives the answer there; Herlev cells are single crops placed on a plain background at Cx22 scale, and the box inputs transfer worse than the pooled window there.
