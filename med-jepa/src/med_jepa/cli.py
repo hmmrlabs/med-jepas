@@ -79,6 +79,10 @@ def main() -> None:
     sj.add_argument("--steps", type=int, default=3000)
     sj.add_argument("--batch-size", type=int, default=32)
     sj.add_argument("--guard-weight", type=float, default=0.1)
+    sj.add_argument("--unfreeze", type=int, default=4)
+    sj.add_argument("--lr-tower", type=float, default=3e-5)
+    sj.add_argument("--target", choices=["tokens", "residual"], default="tokens")
+    sj.add_argument("--target-scale", type=float, nargs=2, default=[0.15, 0.2])
     sj.add_argument("--seed", type=int, default=0)
     sj.add_argument("--device", default="cuda")
     ad = commands.add_parser(
@@ -110,6 +114,10 @@ def main() -> None:
                 steps=args.steps,
                 batch_size=args.batch_size,
                 guard_weight=args.guard_weight,
+                unfreeze=args.unfreeze,
+                lr_tower=args.lr_tower,
+                target=args.target,
+                target_scale=tuple(args.target_scale),
                 seed=args.seed,
                 device=args.device,
             )

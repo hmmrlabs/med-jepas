@@ -108,3 +108,13 @@ The E3 gate showed that a predictor trained on synthetic composites loses class 
 ### E4 arm 1 outcome (2026-12-26, one pretraining seed)
 
 The slide JEPA did not change the gate. Its box tokens score the same as the frozen tower's on CRIC 6 classes (w512: 0.682 against 0.681, seed sd 0.016), crowded cells (0.682 against 0.680), SIPaKMeD (0.974 against 0.974) and the Herlev transfer (0.602 against 0.611). This is a null for this run, not evidence against slide JEPAs: the student barely moved (token cosine to the frozen tower 0.99995 on held-out CRIC windows). The masked-token loss fell from 0.86 to 0.04 within 1000 steps, so the frozen tower's tokens at hidden blocks were easy to predict from context, and the predictor learned that without the tower having to change. A stronger arm 1 needs a harder target (deeper masking, or targets that carry less global context) or a less constrained student (higher learning rate, no guardrail, more blocks).
+
+### E4b: a stronger slide JEPA (plan, 2026-12-26)
+
+Same data, steps, batch and gate as arm 1, with three changes, so that the student has to move:
+
+- **Residual targets.** Each hidden token's target is the frozen tower's token minus the window's mean token, layer-normed. The global part that every SigLIP token shares can no longer be copied from the context.
+- **Larger hidden blocks.** 4 target blocks of 20 to 30% of the window each, instead of 15 to 20%.
+- **Freer student.** The last 8 blocks are trained instead of 4, the tower learning rate is 1e-4 instead of 3e-5, and there is no guardrail. The frozen-tower targets still rule out collapse.
+
+The pass rule is arm 1's: student box tokens beat frozen box tokens on CRIC 6 classes (best window) by more than the seed spread, and are not worse on the Herlev transfer. Token drift is reported. The MedGemma stage is run with this tower only if it passes.

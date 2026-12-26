@@ -56,6 +56,9 @@ class SlideJepaConfig:
     heads: int = 6
     targets: int = 4
     target_scale: tuple[float, float] = (0.15, 0.2)
+    # "tokens": the frozen tower's tokens; "residual": minus the window's mean token, so the
+    # global part shared by every token cannot be copied from the context (E4b)
+    target: str = "tokens"
     context_scale: tuple[float, float] = (0.85, 1.0)
     exclude_seeds: tuple[int, ...] = (0, 1, 2)  # E3 seeds whose test slides are held out
     log_every: int = 50
@@ -242,7 +245,11 @@ def train(cfg: SlideJepaConfig, log) -> tuple[SplitTower, dict]:
                 for layer in tower.trunk:
                     full = layer(full, None)
                 teacher = tower.tail(full, student=False)
-                y = F.layer_norm(gather(teacher, tgt_idx).float(), (dim,))
+                if cfg.target == "residual":
+                    teacher_y = teacher - teacher.mean(1, keepdim=True)
+                else:
+                    teacher_y = teacher
+                y = F.layer_norm(gather(teacher_y, tgt_idx).float(), (dim,))
                 h = gather(emb, ctx_idx)
                 for layer in tower.trunk:
                     h = layer(h, None)
