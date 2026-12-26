@@ -12,6 +12,7 @@ Usage: python3 fetch_cric.py <output-dir>
 
 import hashlib
 import json
+import shutil
 import sys
 import time
 import urllib.request
@@ -22,15 +23,23 @@ API = "https://api.figshare.com/v2"
 COLLECTION = 4960286
 
 
+HEADERS = {"User-Agent": "dataset-fetch/1.0"}
+
+
 def get(url: str):
-    for attempt in range(5):
+    """GET JSON from the figshare API. figshare answers 403 to bursts, so calls are paced and a
+    refusal waits a minute or more before the next try."""
+    for attempt in range(8):
+        time.sleep(1.0)
         try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                return json.load(response)
+            with urllib.request.urlopen(
+                urllib.request.Request(url, headers=HEADERS), timeout=60
+            ) as r:
+                return json.load(r)
         except OSError:
-            if attempt == 4:
+            if attempt == 7:
                 raise
-            time.sleep(2 * (attempt + 1))
+            time.sleep(60 * (attempt + 1))
 
 
 def md5(path: Path) -> str:
@@ -44,9 +53,11 @@ def fetch(job: tuple) -> str | None:
         if path.exists() and md5(path) == checksum:
             return None
         try:
-            urllib.request.urlretrieve(url, path)
+            request = urllib.request.Request(url, headers=HEADERS)
+            with urllib.request.urlopen(request, timeout=120) as r, path.open("wb") as f:
+                shutil.copyfileobj(r, f)
         except OSError:
-            time.sleep(3 * (attempt + 1))
+            time.sleep(30 * (attempt + 1))
     return None if path.exists() and md5(path) == checksum else str(path)
 
 
@@ -55,9 +66,17 @@ def main() -> None:
     (out / "images").mkdir(parents=True, exist_ok=True)
     articles = get(f"{API}/collections/{COLLECTION}/articles?page_size=1000")
     print(len(articles), "articles", flush=True)
+    cache = out / "figshare_metadata.json"
+    metas = json.loads(cache.read_text()) if cache.exists() else {}
     jobs = []
-    for article in articles:
-        meta = get(f"{API}/articles/{article['id']}")
+    for i, article in enumerate(articles):
+        key = str(article["id"])
+        if key not in metas:
+            metas[key] = get(f"{API}/articles/{key}")
+            cache.write_text(json.dumps(metas))
+            if i % 50 == 0:
+                print(f"metadata {i}/{len(articles)}", flush=True)
+        meta = metas[key]
         # one article holds the labels; each of the others holds one slide image
         folder = out / "images" if "Slide" in article["title"] else out
         for f in meta["files"]:
@@ -71,7 +90,7 @@ def main() -> None:
                 )
             )
     print(len(jobs), "files", flush=True)
-    with ThreadPoolExecutor(6) as pool:
+    with ThreadPoolExecutor(3) as pool:
         bad = [b for b in pool.map(fetch, jobs) if b]
     manifest = [
         {
