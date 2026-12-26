@@ -64,3 +64,24 @@ The literal version of "replace the VLM's image encoder with the JEPA": since Me
 - Token drift was small at 448 and at 896 (vision tokens 0.997). MedGemma's projector amplified it to 0.982 to 0.986 on the soft tokens.
 - In the readout, the swapped tower did not make MedGemma's answers on the full composite more like its answers on the clean cell (label match 0.37 against 0.53 with the original tower, n = 60). It also changed 38% of labels on clean cells.
 - Decision: E3 injects the predicted cell as extra tokens with the original tower in place. A second tower swap would need the guardrail on the projected soft tokens.
+
+## E3: does the hidden-cell predictor help on real labels? (plan, 2026-12-26)
+
+E1 shows the predictor recovers a hidden cell in synthetic composites. E3 asks whether that carries over to real crowded slides with real labels, first with a cheap linear gate, then by giving MedGemma 1.5 the prediction as an extra token.
+
+### Data
+
+| Dataset | What it gives | Labels | Licence |
+|---|---|---|---|
+| CRIC Cervix | 400 conventional Pap slides (1376 x 1020), 11,534 cells with nucleus centre | 6 Bethesda classes: NILM 6,779, HSIL 1,703, LSIL 1,360, ASC-H 925, ASC-US 606, SCC 161 | CC BY 4.0 (per the paper) |
+| SIPaKMeD | 966 multi-cell slides (2048 x 1536) with a cytoplasm and nucleus outline per cell; 4,049 cropped cells | 5 morphological classes | free for experiments, cite |
+| Herlev | 917 single cropped cells | 7 classes | none stated, cite |
+
+### Design decisions, fixed before any result
+
+1. **Gate first.** Encode a window around each labelled cell with frozen MedSigLIP-448, run the frozen E1 predictor (InfoNCE, seeds 0 to 2), and fit a linear probe for the class on: (a) the window's pooled vector, (b) the mean of the window's tokens inside the cell's box, (c) the predictor output, (d) b and c together. The MedGemma stage runs only if (c) or (d) beats (b) on balanced accuracy over the three predictor seeds. Otherwise the predictor adds nothing an adapter could pass on.
+2. **Boxes and scale.** E1 trained on cells of about 84 px (median long side) in a 384 x 384 canvas, with the true cytoplasm box. SIPaKMeD gives true boxes from its outlines; its cells are about 177 px, so windows are cut at 384 x 177 / 84 = 810 px and resized to 384. CRIC gives only the nucleus centre, so it gets a fixed square pseudo-box (the Cx22 median, 84 / 384 of the canvas) centred on the nucleus, and its window size is chosen from 256, 384 and 512 px on validation. CRIC results are reported as resting on a pseudo-box.
+3. **Splits by slide.** Train, validation and test are split by source slide (60 / 20 / 20), so no slide is on two sides. SIPaKMeD slides sit in class folders, so all cells of one slide probably share a class and the context alone may reveal it. This is checked and reported, and the pooled-window baseline (a) is expected to be strong on SIPaKMeD for that reason.
+4. **Controls for the MedGemma stage.** Every arm trains the same adapter (input vector to one extra token before the image) with the LLM and the tower frozen, on the same data and steps: (i) a learned constant token with no image input, which captures prompt tuning and class priors; (ii) box-pooled frozen MedSigLIP tokens, which has the same location information without the JEPA; (iii) the predictor output. Only (iii) beating (ii) counts as evidence for the JEPA.
+5. **Scoring.** The class is read by comparing MedGemma's log-likelihood of each class name after the prompt, not by parsing free text. Metrics are balanced accuracy and macro-F1, with the majority-class and zero-shot baselines; the zero-shot baseline is checked for collapsing to one class. CRIC is also scored separately for crowded cells (another labelled nucleus within 80 px) and isolated cells.
+6. **Label mapping across datasets.** Each dataset is trained and scored on its own classes. The only cross-dataset test is normal against abnormal: CRIC NILM against the rest; Herlev normal superficial, intermediate and columnar against the dysplastic and carcinoma-in-situ classes. A binary probe or adapter trained on CRIC is tested on all of Herlev, which it never trained on. SIPaKMeD is not mapped.
