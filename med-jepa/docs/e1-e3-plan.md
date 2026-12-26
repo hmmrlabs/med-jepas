@@ -1,0 +1,48 @@
+# E1 to E3 plan: what CD-JEPA v8 teaches Med-JEPA
+
+CD-JEPA v8 (`cd-jepa/docs/v8-joint-and-13shard-results.md`, branch `cd-jepa-v8-fast-and-13shard`) answers, for manga, the questions E1 and E3 ask for cells. This note maps each v8 finding to a Med-JEPA design choice, so E1 reuses tested parts instead of new ones.
+
+## The mapping
+
+| CD-JEPA (manga) | Med-JEPA (cells) |
+| :--- | :--- |
+| Panel with a masked speech bubble | Full image with cell A partly hidden behind cell B |
+| Hidden dialogue | Hidden cell A |
+| Frozen SONAR text space (target) | Frozen MedSigLIP image space (target): embedding of A alone |
+| `DialoguePredictor`: one box query token cross-attending over patch tokens | Same, with the box of cell A |
+| Qwen3-4B readout with predictor guess as one prefix token | MedGemma 1.5 readout with the predicted hidden-cell tokens |
+| Zero-shot Western comics (`comix`) | Real overlaps (Cx22-Pair), never used in training |
+| HOMO R@1, 1 in 10 and 1 in 50 | Recall at 1 of A against all test samples of the bin (S0 scoring) |
+
+## What v8 found, and what E1 to E3 take from it
+
+1. **The predictor's guess, given to the language model as one extra token, is the biggest single gain.** v8b against v8a: manga infill perplexity 31.91 to 28.43, the same within 0.04 over two seeds. E3 therefore conditions MedGemma on the predicted hidden cell instead of on the full image alone.
+2. **A fully frozen language model transfers better than LoRA.** `lora_rank=0` beat `r=16` on zero-shot comics (37.72 against 38.12 perplexity) and kept generated text closer in SONAR space; LoRA's manga gain looked like style. E3 starts with MedGemma fully frozen and adds LoRA only if the frozen readout fails.
+3. **Pure cosine loss on the predictor hurt transfer; queue InfoNCE fixed it.** v8 trains the predictor with `0.5 * MSE + 0.5 * DuplicateAwareInfoNCEQueue(4096, temperature 0.07)` in standardized target units. E1 uses the same loss. "Duplicate-aware" matters more here than in manga: one Cx22 cell appears, rotated and rescaled, in many samples, so samples of the same source cell are masked out as negatives (group id = source cell). S0's ridge baseline, fitted by squared error alone, is the control.
+4. **Freeze the predictor once trained.** Fine-tuning it during joint training (v8c) cost zero-shot comics; keeping it frozen (v8e) recovered them and raised HOMO R@1 0.600 to 0.663. E3 freezes the E1 predictor.
+5. **The guardrail is needed only when the vision encoder trains.** Without it (v8d) the homomorphism drifted. E1 keeps the MedSigLIP target frozen, and starts with the context encoder frozen too, so no guardrail is needed and the target cannot collapse. If E1 later unfreezes the last 4 context blocks, it adds v8's guardrail (SIGReg, InfoNCE, effective rank in fp32, once per optimizer step).
+6. **v7's orthogonal direct sum is what made the equation hold.** S0 shows frozen spaces are not additive (`additivity_cosine` 0.54 to 0.71 on Cx22). v7 made `masked + text = unmasked` exact by splitting the embedding into a visual subspace and a SONAR subspace. E1b, if the equation is wanted, gives the context encoder output `[rest of the image ; hidden cell]` with the hidden-cell part trained to match MedSigLIP.
+7. **Report what v8 did not.** v8's records rest mostly on single seeds and a 1-in-10 retrieval with gains of 0.4 to 1.3 points. E1 reports three seeds, retrieval against the full bin (chance 0.005), and the real-overlap test.
+
+## The target: one space for E1 and E3
+
+MedGemma 1.5 (`Gemma3ForConditionalGeneration`) reads images with a SigLIP vision tower of the MedSigLIP architecture (patch 14, width 1152) at 896 x 896, pools the patches to 256 tokens of width 1152, and maps them into the 2,560-wide language model with its own projector. MedSigLIP-448 has the same width. So E1 predicts in the vision tower's output space:
+
+- a pooled 1152-d vector of A alone, scored by retrieval exactly as in S0, and
+- the 256-token grid of A alone, which E3 passes through MedGemma's own frozen projector. That readout adds no trained parameters, the analogue of v8's `lora_rank=0`.
+
+Checked on 2026-12-25: MedGemma 1.5's vision tower is MedSigLIP. All 436 vision weights match `google/medsiglip-448`; the only difference is the position table, sized for 896 x 896 input (64 x 64 patches) instead of 448 x 448 (32 x 32). So the S0 numbers are already in the space MedGemma reads. E1 can train at 448 (MedSigLIP-448, faster) and hand E3 a 16 x 16 grid by 2 x 2 average pooling, or train at 896 with MedGemma's own tower and its 4 x 4 pooling; E3 compares the two on the reference crops first. MedGemma 2 uses a different encoder (`gemma4_vision`, patch 16, width 768), so E2 repeats E1 in that space.
+
+## E1: the hidden-cell predictor
+
+- Data: the Cx22 cell pool (3,824 cells, split by source slide), composites as in S0 drawn fresh each step, so the training set is effectively unbounded.
+- Context: frozen MedSigLIP patch tokens of the full image.
+- Query: the box of cell A, encoded as `DialoguePredictor` does (x1, y1, x2, y2, centre, width, height). Train with A's full (amodal) box; also test with A's visible box, which is all a real slide gives.
+- Predictor: `DialoguePredictor` (transformer decoder, box query, `norm_first`), plus a 256-query head for the grid target.
+- Loss: `0.5 * MSE + 0.5 * DuplicateAwareInfoNCEQueue` on standardized pooled targets, group id = source cell; MSE on the grid.
+- Controls: S0's `full` and `ridge_full`; the oracle `ridge_pair`.
+- Bar: recall at 1 at 0.5 to 0.7 overlap clearly above MedSigLIP's `ridge_full` (0.523 ± 0.027), over three seeds, approaching `ridge_pair` (0.682). Then the same scoring on Cx22-Pair's real overlaps.
+
+## E3: MedGemma readout
+
+Prompts ask MedGemma 1.5 to describe and classify the cell. Four inputs per sample: the isolated true crop of A (reference), the full composite, the E1 prediction, and a shuffled prediction (control). Cx22 has no cell-type labels, so the measure is agreement with MedGemma's own answer on the true crop: same label, and text similarity of the descriptions. This mirrors v8's generated-text SONAR round trip. The prediction should agree with the reference clearly more than the full composite does, and the shuffled control should not.
