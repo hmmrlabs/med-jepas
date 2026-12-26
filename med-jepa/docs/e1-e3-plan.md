@@ -57,3 +57,10 @@ The literal version of "replace the VLM's image encoder with the JEPA": since Me
 - Swap: the student's 4 blocks and norm replace the last 4 blocks and norm of MedGemma 1.5's vision tower; MedGemma keeps its 896 x 896 position table.
 - Measures: (1) S0 retrieval on the S0 test samples, against E1 with the tower frozen; (2) token drift, student against original tower on test images; (3) MedGemma readout on 60 heavy-overlap test samples: the answer on the full composite through the original tower and through the swapped tower, each compared with the original tower's answer on the true cell (cell-type label match and word overlap), plus the swapped tower on the true cell to check that ordinary reading survives.
 - Worth keeping if retrieval beats frozen E1, drift stays small (token cosine near 1 on clean cells), and the swapped tower's answers on the full composite move toward the reference without the clean answers moving away from it.
+
+### E1c outcome (2026-12-25, one seed)
+
+- Retrieval matched frozen E1 at heavy overlap (R@1 0.885 against 0.880, same seed).
+- Token drift was small at 448 and at 896 (vision tokens 0.997). MedGemma's projector amplified it to 0.982 to 0.986 on the soft tokens.
+- In the readout, the swapped tower did not make MedGemma's answers on the full composite more like its answers on the clean cell (label match 0.37 against 0.53 with the original tower, n = 60). It also changed 38% of labels on clean cells.
+- Decision: E3 injects the predicted cell as extra tokens with the original tower in place. A second tower swap would need the guardrail on the projected soft tokens.
