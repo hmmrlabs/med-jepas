@@ -69,7 +69,7 @@ def encode(x, ctx_idx):
 
 opt = torch.optim.AdamW(predictor.parameters(), lr=cfg.lr_predictor, weight_decay=0.05)
 sched = torch.optim.lr_scheduler.OneCycleLR(
-    opt, cfg.lr_predictor, total_steps=cfg.steps, pct_start=max(0.05, 3 / cfg.steps)
+    opt, cfg.lr_predictor, total_steps=cfg.steps, pct_start=min(0.3, max(0.05, 3 / cfg.steps))
 )
 rng = np.random.default_rng(1)
 recent = []
