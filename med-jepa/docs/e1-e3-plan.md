@@ -126,3 +126,23 @@ The pass rule is arm 1's: student box tokens beat frozen box tokens on CRIC 6 cl
 ### E4b outcome (2026-12-26, one pretraining seed)
 
 E4b fails the gate, so the MedGemma stage was not run. This time the student moved (token cosine to the frozen tower 0.978, against 0.99995 for arm 1; masked-token loss 1.11 to 0.66), but not towards anything the probes use. CRIC 6 classes, box tokens: 0.667 ± 0.002 against 0.681 ± 0.016 at w512, and 0.671 against 0.669 at w384, the best student window, so no gain beyond the seed spread. The Herlev transfer is mixed: box tokens rise from 0.611 to 0.637, but pooled tokens fall from 0.772 to 0.685, the largest change anywhere in the gate. The CRIC and SIPaKMeD abnormal-vs-normal tasks stay within 0.01. Reading: predicting residual tokens of the frozen tower moves the last blocks away from MedSigLIP's own features, and that costs more global (pooled) information than it adds local information. One pretraining seed, one setting; three things changed at once, so this does not say which one hurt.
+
+## E5: the predictor's surprise, and a Barlow Twins loss (plan, 2026-12-27)
+
+Two slide JEPAs have not beaten frozen MedSigLIP: arm 1 did not move the tower, and E4b moved it for the worse. E5 tries two other uses of the same setup. Neither result is known when this is written.
+
+### E5a: surprise as a feature
+
+Every slide JEPA so far threw its predictor away. Yet a predictor that guesses a hidden region from its surroundings knows what a cell *should* look like on that slide, and an abnormal cell may be one it did not expect.
+
+- **Predictor.** Trained like E4b (residual targets, layer-normed, from the frozen tower), but with the tower frozen (`--lr-tower 0`, checked to leave it identical) and with hidden blocks of 3 to 8% of the window, the size of a CRIC cell box (about 49 of the 1,024 tokens at 512 px). 3000 steps, one seed. The checkpoint now keeps the predictor.
+- **Gate.** For each cell, at the E3 windows (CRIC 512 px, SIPaKMeD 810 px), the window is encoded once whole and once without the cell's box, as in training, and the predictor guesses the box from the rest. Inputs to the E3 linear probes, same splits and seeds: `box`; `box+pred` (box and the mean guess); `box+surprise` (box and the mean of actual minus guess); `box+sqerr` (box and the per-dimension squared error over the box); `box+sqerr_wrong` (the same, with the context taken from a window of another slide); and `err`, the mean squared error alone.
+- **Why these controls.** A linear probe on `box+surprise` spans nearly the same space as `box+pred`, which E3 already tested with the E1 predictor, so new information has to come through the squared error. If the wrong-window error does as well, the predictor is not using the slide.
+- **Pass rule.** On CRIC 6 classes, `box+sqerr` beats `box`, `box+pred` and `box+sqerr_wrong` each by more than the seed spread, and is not worse than `box` on SIPaKMeD. `box` is recomputed here on the 32 x 32 grid and must land within the seed spread of E3's 0.681. The mean error for normal and abnormal cells, with the right and the wrong context, is reported. Herlev is reported but not judged: its cells are single crops on a flat fill, so they have no real surroundings to be surprising against.
+
+### E5b: Barlow Twins in place of MSE
+
+Kartik's suggestion: a Barlow Twins loss between the predicted and target tokens, to reward each feature dimension for matching its own target without copying the others. Everything else is E4b, so E4b is the control.
+
+- **Loss.** Over the batch's target tokens, each dimension of the prediction and of the target is standardized, and the cross-correlation matrix C (1152 x 1152) gives sum (1 - C_ii)^2 + lambda sum_{i != j} C_ij^2, with lambda = 0.005 fixed now, divided by the dimension so the E4b learning rates keep their meaning. It is computed in float32, outside autocast. The targets' own dimensions are correlated, so the off-diagonal term cannot reach zero; it only discourages the prediction from leaning on shared directions.
+- **Pass rule.** E4b's: student box tokens beat frozen box tokens on CRIC 6 classes (best window) by more than the seed spread (frozen 0.681), and are not worse on the Herlev transfer (box 0.611, pooled 0.772). Token drift is reported, and so is the MSE that E4b optimised, for comparison only. The MedGemma stage runs only if it passes.

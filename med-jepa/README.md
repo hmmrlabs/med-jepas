@@ -12,6 +12,7 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
 | E3 | MedGemma reads out predicted embeddings as findings text | Gate failed: on real labelled cells (CRIC, SIPaKMeD, Herlev) the predictor's output holds less class information than frozen tokens in the cell's box, so the MedGemma stage is not run with it; see [E3 gate](#e3-gate-does-the-predictor-carry-real-class-information-2026-12-26) |
 | E4 | A slide JEPA (I-JEPA on unlabelled slides) against a plain location token, both read through frozen MedGemma 1.5 on CRIC | Done (3 seeds): a box-token adapter lifts MedGemma from 0.16 to 0.64 balanced accuracy, 0.10 above a constant token; the first slide JEPA left the tower unchanged; a stronger one (E4b) moved it but scored no better on CRIC and lost 0.09 on Herlev pooled; see [E4](#e4-slide-jepa-and-a-location-token-for-medgemma-2026-12-26) |
+| E5 | Two more uses of the slide JEPA: the predictor's surprise at a cell (actual minus predicted tokens, against a wrong-slide control) as a linear-gate input, and a Barlow Twins loss in place of E4b's MSE | Queued; plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a-barlow-twins-loss-plan-2026-12-27) |
 
 ## S0: zero-shot overlap probe
 

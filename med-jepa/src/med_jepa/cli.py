@@ -8,6 +8,7 @@ from med_jepa.e1c import E1cConfig, run_e1c
 from med_jepa.e3 import E3Config, run_gate, summarize
 from med_jepa.probe import DEFAULT_ENCODERS, ProbeConfig, run_probe
 from med_jepa.slide_jepa import SlideJepaConfig, run_slide_jepa
+from med_jepa.surprise import SurpriseConfig, run_surprise
 
 
 def main() -> None:
@@ -83,6 +84,9 @@ def main() -> None:
     sj.add_argument("--lr-tower", type=float, default=3e-5)
     sj.add_argument("--target", choices=["tokens", "residual"], default="tokens")
     sj.add_argument("--target-scale", type=float, nargs=2, default=[0.15, 0.2])
+    sj.add_argument("--targets", type=int, default=4)
+    sj.add_argument("--loss", choices=["mse", "barlow"], default="mse")
+    sj.add_argument("--barlow-lambda", type=float, default=0.005)
     sj.add_argument("--seed", type=int, default=0)
     sj.add_argument("--device", default="cuda")
     ad = commands.add_parser(
@@ -103,6 +107,17 @@ def main() -> None:
     ad.add_argument("--eval-every", type=int, default=250)
     ad.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     ad.add_argument("--device", default="cuda")
+    su = commands.add_parser(
+        "e5-surprise", help="E5a: a cell's surprise given its context, as a linear-gate input"
+    )
+    su.add_argument("--predictor", type=Path, required=True)
+    su.add_argument("--cric-dir", type=Path)
+    su.add_argument("--sipakmed-dir", type=Path)
+    su.add_argument("--herlev-dir", type=Path)
+    su.add_argument("--output-dir", type=Path, default=Path("runs/e5a_surprise"))
+    su.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    su.add_argument("--batch-size", type=int, default=64)
+    su.add_argument("--device", default="cuda")
     args = parser.parse_args()
     if args.command == "train-slide-jepa":
         run_slide_jepa(
@@ -118,7 +133,23 @@ def main() -> None:
                 lr_tower=args.lr_tower,
                 target=args.target,
                 target_scale=tuple(args.target_scale),
+                targets=args.targets,
+                loss=args.loss,
+                barlow_lambda=args.barlow_lambda,
                 seed=args.seed,
+                device=args.device,
+            )
+        )
+    if args.command == "e5-surprise":
+        run_surprise(
+            SurpriseConfig(
+                predictor=args.predictor,
+                output_dir=args.output_dir,
+                cric_dir=args.cric_dir,
+                sipakmed_dir=args.sipakmed_dir,
+                herlev_dir=args.herlev_dir,
+                seeds=args.seeds,
+                batch_size=args.batch_size,
                 device=args.device,
             )
         )

@@ -59,6 +59,11 @@ class SlideJepaConfig:
     # "tokens": the frozen tower's tokens; "residual": minus the window's mean token, so the
     # global part shared by every token cannot be copied from the context (E4b)
     target: str = "tokens"
+    # "mse" on layer-normed targets, or "barlow": Barlow Twins between predicted and target
+    # tokens (each dimension standardized over the batch's target tokens), divided by the
+    # dimension so learning rates mean the same as with MSE (E5b)
+    loss: str = "mse"
+    barlow_lambda: float = 0.005
     context_scale: tuple[float, float] = (0.85, 1.0)
     exclude_seeds: tuple[int, ...] = (0, 1, 2)  # E3 seeds whose test slides are held out
     log_every: int = 50
@@ -176,6 +181,19 @@ class MaskedPredictor(nn.Module):
         return self.out(self.norm(h[:, x.shape[1] :]))
 
 
+def barlow(pred: torch.Tensor, target: torch.Tensor, lam: float) -> torch.Tensor:
+    """Barlow Twins loss between predicted and target tokens, in float32, per dimension."""
+    dim = pred.shape[-1]
+    p, t = pred.reshape(-1, dim).float(), target.reshape(-1, dim).float()
+    p = (p - p.mean(0)) / (p.std(0) + 1e-5)
+    t = (t - t.mean(0)) / (t.std(0) + 1e-5)
+    c = p.T @ t / len(p)
+    diag = c.diagonal()
+    on = (1 - diag).square().sum()
+    off = c.square().sum() - diag.square().sum()
+    return (on + lam * off) / dim
+
+
 def gather(tokens: torch.Tensor, idx: torch.Tensor) -> torch.Tensor:
     return torch.gather(tokens, 1, idx[..., None].expand(-1, -1, tokens.shape[-1]))
 
@@ -206,7 +224,7 @@ class Windows:
         return out
 
 
-def train(cfg: SlideJepaConfig, log) -> tuple[SplitTower, dict]:
+def train(cfg: SlideJepaConfig, log) -> tuple[SplitTower, MaskedPredictor, dict]:
     device = cfg.device
     torch.manual_seed(cfg.seed)
     paths, counts = pretraining_slides(cfg)
@@ -217,23 +235,23 @@ def train(cfg: SlideJepaConfig, log) -> tuple[SplitTower, dict]:
     n = tower.side // tower.embeddings.patch_size
     predictor = MaskedPredictor(dim, n, cfg).to(device)
     rng = np.random.default_rng(cfg.seed + 1)
-    opt = torch.optim.AdamW(
-        [
-            {
-                "params": [*tower.student.parameters(), *tower.student_norm.parameters()],
-                "lr": cfg.lr_tower,
-            },
-            {"params": predictor.parameters(), "lr": cfg.lr_predictor},
-        ],
-        weight_decay=0.05,
-    )
+    student = [*tower.student.parameters(), *tower.student_norm.parameters()]
+    groups: list[dict[str, Any]] = [{"params": predictor.parameters(), "lr": cfg.lr_predictor}]
+    lrs = [cfg.lr_predictor]
+    if cfg.lr_tower > 0:
+        groups.insert(0, {"params": student, "lr": cfg.lr_tower})
+        lrs.insert(0, cfg.lr_tower)
+    else:  # predictor only: the student stays an exact copy of the frozen tower
+        for p in student:
+            p.requires_grad_(False)
+    opt = torch.optim.AdamW(groups, weight_decay=0.05)
     sched = torch.optim.lr_scheduler.OneCycleLR(
         opt,
-        [cfg.lr_tower, cfg.lr_predictor],
+        lrs,
         total_steps=cfg.steps,
         pct_start=max(0.05, 3 / cfg.steps),
     )
-    history: dict[str, list[float]] = {"jepa": [], "guard": []}
+    history: dict[str, list[float]] = {"jepa": [], "mse": [], "guard": []}
     t0 = time.time()
     for step in range(1, cfg.steps + 1):
         x = tower.pixels(windows(cfg.batch_size))
@@ -254,12 +272,14 @@ def train(cfg: SlideJepaConfig, log) -> tuple[SplitTower, dict]:
                 for layer in tower.trunk:
                     h = layer(h, None)
             context = tower.tail(h, student=True)
-            pred = predictor(context, ctx_idx, tgt_idx).float()
-            loss_jepa = F.mse_loss(pred, y)
+            pred = predictor(context, ctx_idx, tgt_idx)
             if cfg.guard_weight > 0:
                 g = guard(tower.tail(full, student=True), teacher)
             else:
                 g = torch.zeros((), device=device)
+        pred = pred.float()
+        mse = F.mse_loss(pred, y)
+        loss_jepa = barlow(pred, y, cfg.barlow_lambda) if cfg.loss == "barlow" else mse
         loss = loss_jepa + cfg.guard_weight * g
         opt.zero_grad(set_to_none=True)
         loss.backward()
@@ -267,6 +287,7 @@ def train(cfg: SlideJepaConfig, log) -> tuple[SplitTower, dict]:
         opt.step()
         sched.step()
         history["jepa"].append(float(loss_jepa.detach()))
+        history["mse"].append(float(mse.detach()))
         history["guard"].append(float(g.detach()))
         if step % cfg.log_every == 0 or step == cfg.steps:
             recent = {k: float(np.mean(v[-cfg.log_every :])) for k, v in history.items()}
@@ -279,7 +300,7 @@ def train(cfg: SlideJepaConfig, log) -> tuple[SplitTower, dict]:
             )
     first = {k: float(np.mean(v[: cfg.log_every])) for k, v in history.items()}
     last = {k: float(np.mean(v[-cfg.log_every :])) for k, v in history.items()}
-    return tower, {"slides": counts, "first": first, "last": last}
+    return tower, predictor, {"slides": counts, "first": first, "last": last}
 
 
 @torch.no_grad()
@@ -313,13 +334,16 @@ def run_slide_jepa(cfg: SlideJepaConfig) -> dict:
             run.log(step, metrics=metrics)
 
     try:
-        tower, info = train(cfg, log)
+        tower, predictor, info = train(cfg, log)
         path = cfg.output_dir / f"student_seed{cfg.seed}.pt"
         torch.save(
             {
                 "student": tower.student.state_dict(),
                 "student_norm": tower.student_norm.state_dict(),
                 "unfreeze": cfg.unfreeze,
+                "predictor": predictor.state_dict(),
+                "predictor_shape": {"width": cfg.width, "depth": cfg.depth, "heads": cfg.heads},
+                "target": cfg.target,
             },
             path,
         )
