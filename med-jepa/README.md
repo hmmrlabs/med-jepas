@@ -11,7 +11,7 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 | E1c | Fine-tune MedSigLIP last 4 blocks with the E1 objective and a distillation guardrail, then swap them into MedGemma 1.5 | Done (1 seed): retrieval holds with little token drift, but the swap does not make MedGemma's answers more like its clean-cell answers; see [E1c](#e1c-tuned-medsiglip-swapped-into-medgemma-15-2026-12-25) |
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
 | E3 | MedGemma reads out predicted embeddings as findings text | Gate failed: on real labelled cells (CRIC, SIPaKMeD, Herlev) the predictor's output holds less class information than frozen tokens in the cell's box, so the MedGemma stage is not run with it; see [E3 gate](#e3-gate-does-the-predictor-carry-real-class-information-2026-12-26) |
-| E4 | A slide JEPA (I-JEPA on unlabelled slides) against a plain location token, both read through frozen MedGemma 1.5 on CRIC | Done (3 seeds): a box-token adapter lifts MedGemma from 0.16 to 0.64 balanced accuracy, 0.10 above a constant token; the first slide JEPA left the tower unchanged; a stronger one (E4b) is running; see [E4](#e4-slide-jepa-and-a-location-token-for-medgemma-2026-12-26) |
+| E4 | A slide JEPA (I-JEPA on unlabelled slides) against a plain location token, both read through frozen MedGemma 1.5 on CRIC | Done (3 seeds): a box-token adapter lifts MedGemma from 0.16 to 0.64 balanced accuracy, 0.10 above a constant token; the first slide JEPA left the tower unchanged; a stronger one (E4b) moved it but scored no better on CRIC and lost 0.09 on Herlev pooled; see [E4](#e4-slide-jepa-and-a-location-token-for-medgemma-2026-12-26) |
 
 ## S0: zero-shot overlap probe
 
@@ -206,4 +206,18 @@ Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e4-a-slide-jepa-against-a-plain-
 - Training only a constant token, with no cell information, takes it to 0.54. Most of the gain comes from teaching MedGemma the task and the label set.
 - The location token adds 0.10 on top (box against constant, every seed above the 0.03 bar). MedGemma with the token still scores below a linear probe on the same tokens (0.638 against 0.681), so the language model adds no class information here.
 - The two box arms differ by 0.008, inside the seed spread. Their towers are nearly identical, so this is the noise level of one adapter run (about 0.03 per seed), not a JEPA effect.
+
+**E4b, a stronger slide JEPA (linear gate).** Residual targets (the frozen tower's tokens minus the window mean), hidden blocks of 20 to 30% of the window, the last 8 blocks trained at 1e-4 with no guardrail. The student moved this time (token cosine 0.978 against 0.99995; loss 1.11 to 0.66) but the gate failed, so it was not run through MedGemma:
+
+| Linear probe, balanced accuracy | frozen | E4 arm 1 | E4b |
+|---|---|---|---|
+| CRIC 6 classes, box, w512 | 0.681 ± 0.016 | 0.682 ± 0.016 | 0.667 ± 0.002 |
+| CRIC 6 classes, box, w384 | 0.669 ± 0.010 | 0.670 ± 0.009 | 0.671 ± 0.010 |
+| CRIC abnormal, box, w512 | 0.896 ± 0.008 | 0.895 ± 0.008 | 0.901 ± 0.010 |
+| SIPaKMeD 5 classes, box | 0.974 ± 0.003 | 0.974 ± 0.002 | 0.974 ± 0.006 |
+| Herlev transfer, box | 0.611 ± 0.013 | 0.602 ± 0.008 | 0.637 ± 0.024 |
+| Herlev transfer, pooled | 0.772 ± 0.009 | 0.758 ± 0.018 | 0.685 ± 0.037 |
+
+- Moving the tower is not enough: the residual objective pulls the last blocks away from MedSigLIP's own features, and Herlev pooled drops by 0.09.
+- One pretraining seed, and three settings changed at once, so this does not say which change hurt.
 

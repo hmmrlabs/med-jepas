@@ -122,3 +122,7 @@ Same data, steps, batch and gate as arm 1, with three changes, so that the stude
 - **Freer student.** The last 8 blocks are trained instead of 4, the tower learning rate is 1e-4 instead of 3e-5, and there is no guardrail. The frozen-tower targets still rule out collapse.
 
 The pass rule is arm 1's: student box tokens beat frozen box tokens on CRIC 6 classes (best window) by more than the seed spread, and are not worse on the Herlev transfer. Token drift is reported. The MedGemma stage is run with this tower only if it passes.
+
+### E4b outcome (2026-12-26, one pretraining seed)
+
+E4b fails the gate, so the MedGemma stage was not run. This time the student moved (token cosine to the frozen tower 0.978, against 0.99995 for arm 1; masked-token loss 1.11 to 0.66), but not towards anything the probes use. CRIC 6 classes, box tokens: 0.667 ± 0.002 against 0.681 ± 0.016 at w512, and 0.671 against 0.669 at w384, the best student window, so no gain beyond the seed spread. The Herlev transfer is mixed: box tokens rise from 0.611 to 0.637, but pooled tokens fall from 0.772 to 0.685, the largest change anywhere in the gate. The CRIC and SIPaKMeD abnormal-vs-normal tasks stay within 0.01. Reading: predicting residual tokens of the frozen tower moves the last blocks away from MedSigLIP's own features, and that costs more global (pooled) information than it adds local information. One pretraining seed, one setting; three things changed at once, so this does not say which one hurt.
