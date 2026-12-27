@@ -12,7 +12,7 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
 | E3 | MedGemma reads out predicted embeddings as findings text | Gate failed: on real labelled cells (CRIC, SIPaKMeD, Herlev) the predictor's output holds less class information than frozen tokens in the cell's box, so the MedGemma stage is not run with it; see [E3 gate](#e3-gate-does-the-predictor-carry-real-class-information-2026-12-26) |
 | E4 | A slide JEPA (I-JEPA on unlabelled slides) against a plain location token, both read through frozen MedGemma 1.5 on CRIC | Done (3 seeds): a box-token adapter lifts MedGemma from 0.16 to 0.64 balanced accuracy, 0.10 above a constant token; the first slide JEPA left the tower unchanged; a stronger one (E4b) moved it but scored no better on CRIC and lost 0.09 on Herlev pooled; see [E4](#e4-slide-jepa-and-a-location-token-for-medgemma-2026-12-26) |
-| E5 | Two more uses of the slide JEPA: the predictor's surprise at a cell (actual minus predicted tokens, against a wrong-slide control) as a linear-gate input, and a Barlow Twins loss in place of E4b's MSE | Queued; plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a-barlow-twins-loss-plan-2026-12-27) |
+| E5 | Two more uses of the slide JEPA: the predictor's surprise at a cell (actual minus predicted tokens, against a wrong-slide control) as a linear-gate input, and a Barlow Twins loss in place of E4b's MSE | E5a done, fails: the predictor uses the slide (12% lower error than with another slide's context), but its error adds nothing to the box tokens (CRIC 0.679 against 0.683). E5b running. Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a-barlow-twins-loss-plan-2026-12-27) |
 
 ## S0: zero-shot overlap probe
 
@@ -222,3 +222,24 @@ Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e4-a-slide-jepa-against-a-plain-
 - Moving the tower is not enough: the residual objective pulls the last blocks away from MedSigLIP's own features, and Herlev pooled drops by 0.09.
 - One pretraining seed, and three settings changed at once, so this does not say which change hurt.
 
+## E5: the predictor's surprise, and a Barlow Twins loss (2026-12-27)
+
+Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a-barlow-twins-loss-plan-2026-12-27).
+
+**E5a, surprise (linear gate).** A predictor was trained for 3000 steps on the frozen tower (tower unchanged, token cosine 1.0) with hidden blocks the size of a cell (3 to 8% of the window); loss 1.11 to 0.62. For each labelled cell the window is encoded without the cell's box and the predictor guesses the box from the rest. The predictor uses the slide: the mean squared error of its guess is 0.685 with the cell's own surroundings and 0.781 with another slide's (CRIC normal cells; abnormal cells 0.700 against 0.803). Abnormal cells are slightly more surprising than normal ones (CRIC 0.700 against 0.685, SIPaKMeD 0.737 against 0.683). But the error adds nothing that the box tokens do not already carry, so E5a fails. Balanced accuracy, mean ± sd over the 3 E3 splits:
+
+| Linear probe input | CRIC 6 classes | CRIC abnormal | SIPaKMeD 5 classes | SIPaKMeD abnormal | Herlev transfer (not judged) |
+|---|---|---|---|---|---|
+| `box` | 0.683 ± 0.017 | 0.898 ± 0.006 | 0.971 ± 0.004 | 0.979 ± 0.005 | 0.651 ± 0.030 |
+| `box+pred` | 0.673 ± 0.011 | 0.896 ± 0.008 | 0.973 ± 0.007 | 0.981 ± 0.003 | 0.643 ± 0.022 |
+| `box+surprise` | 0.680 ± 0.021 | 0.902 ± 0.008 | 0.972 ± 0.004 | 0.978 ± 0.003 | 0.670 ± 0.029 |
+| `box+sqerr` | 0.679 ± 0.018 | 0.905 ± 0.008 | 0.974 ± 0.006 | 0.979 ± 0.001 | 0.605 ± 0.009 |
+| `box+sqerr_wrong` (control) | 0.680 ± 0.015 | 0.904 ± 0.011 | 0.972 ± 0.005 | 0.978 ± 0.002 | 0.610 ± 0.011 |
+| `err` alone (scalar) | 0.251 ± 0.005 | 0.561 ± 0.015 | 0.274 ± 0.003 | 0.593 ± 0.013 | 0.509 |
+
+- The recomputed `box` (0.683) lands within the spread of E3's 0.681, so the gate is unchanged.
+- `box+sqerr` does not beat `box` on CRIC 6 classes (0.679 against 0.683), which fails the pass rule. On CRIC abnormal it is 0.007 higher, inside the spread, and the wrong-slide control gets the same (0.904).
+- The scalar error alone is above chance (0.25 against 0.17 for 6 classes; 0.56 to 0.59 for abnormal), so surprise carries some class signal, but a linear probe already finds it in the box tokens.
+- Herlev cells are crops on a flat fill. There the wrong context gives a lower error than the cell's own (0.56 against 0.59), as expected, and `box+sqerr` drops to 0.605.
+
+**E5b, Barlow Twins loss.** Running.
