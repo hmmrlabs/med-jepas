@@ -12,7 +12,7 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
 | E3 | MedGemma reads out predicted embeddings as findings text | Gate failed: on real labelled cells (CRIC, SIPaKMeD, Herlev) the predictor's output holds less class information than frozen tokens in the cell's box, so the MedGemma stage is not run with it; see [E3 gate](#e3-gate-does-the-predictor-carry-real-class-information-2026-12-26) |
 | E4 | A slide JEPA (I-JEPA on unlabelled slides) against a plain location token, both read through frozen MedGemma 1.5 on CRIC | Done (3 seeds): a box-token adapter lifts MedGemma from 0.16 to 0.64 balanced accuracy, 0.10 above a constant token; the first slide JEPA left the tower unchanged; a stronger one (E4b) moved it but scored no better on CRIC and lost 0.09 on Herlev pooled; see [E4](#e4-slide-jepa-and-a-location-token-for-medgemma-2026-12-26) |
-| E5 | Two more uses of the slide JEPA: the predictor's surprise at a cell (actual minus predicted tokens, against a wrong-slide control) as a linear-gate input, and a Barlow Twins loss in place of E4b's MSE | E5a done, fails: the predictor uses the slide (12% lower error than with another slide's context), but its error adds nothing to the box tokens (CRIC 0.679 against 0.683). E5b running. Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a-barlow-twins-loss-plan-2026-12-27) |
+| E5 | Two more uses of the slide JEPA: the predictor's surprise at a cell (actual minus predicted tokens, against a wrong-slide control) as a linear-gate input, and a Barlow Twins loss in place of E4b's MSE | E5a done, fails: the predictor uses the slide (12% lower error than with another slide's context), but its error adds nothing to the box tokens (CRIC 0.679 against 0.683). E5b done, fails: Barlow Twins moves the tower more than E4b but CRIC box stays at 0.676 against 0.681, and Herlev pooled drops to 0.667. Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a-barlow-twins-loss-plan-2026-12-27) |
 
 ## S0: zero-shot overlap probe
 
@@ -242,4 +242,17 @@ Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a
 - The scalar error alone is above chance (0.25 against 0.17 for 6 classes; 0.56 to 0.59 for abnormal), so surprise carries some class signal, but a linear probe already finds it in the box tokens.
 - Herlev cells are crops on a flat fill. There the wrong context gives a lower error than the cell's own (0.56 against 0.59), as expected, and `box+sqerr` drops to 0.605.
 
-**E5b, Barlow Twins loss.** Running.
+**E5b, Barlow Twins loss (linear gate).** E4b with only the loss changed, from MSE to Barlow Twins (lambda 0.005). The student moved further than E4b (token cosine to the frozen tower 0.958 against 0.978; Barlow loss 0.97 to 0.41, while the MSE that E4b optimised only fell from 1.32 to 1.05). The gate failed again, so it was not run through MedGemma:
+
+| Linear probe, balanced accuracy | frozen | E4b (MSE) | E5b (Barlow Twins) |
+|---|---|---|---|
+| CRIC 6 classes, box, w512 | 0.681 ± 0.016 | 0.667 ± 0.002 | 0.676 ± 0.012 |
+| CRIC 6 classes, box, w384 | 0.669 ± 0.010 | 0.671 ± 0.010 | 0.671 ± 0.014 |
+| CRIC abnormal, box, w512 | 0.896 ± 0.008 | 0.901 ± 0.010 | 0.902 ± 0.008 |
+| SIPaKMeD 5 classes, box | 0.974 ± 0.003 | 0.974 ± 0.006 | 0.973 ± 0.007 |
+| Herlev transfer, box | 0.611 ± 0.013 | 0.637 ± 0.024 | 0.660 ± 0.020 |
+| Herlev transfer, pooled | 0.772 ± 0.009 | 0.685 ± 0.037 | 0.667 ± 0.067 |
+
+- CRIC box tokens do not beat frozen at any window (best 0.676 at w512), which fails the pass rule.
+- Herlev box tokens rise by 0.05, past the seed spread, but pooled tokens fall by 0.10, so the Herlev condition fails as well. This is the E4b pattern, a little stronger.
+- Across E4, E4b and E5b, training MedSigLIP's last blocks on slides has not improved the CRIC cell probe. The more the tower moves, the more global (pooled) information it loses.
