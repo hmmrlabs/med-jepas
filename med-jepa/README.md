@@ -11,6 +11,7 @@ Port of the CD-JEPA idea to medical images. CD-JEPA trains an image encoder so t
 | E1c | Fine-tune MedSigLIP last 4 blocks with the E1 objective and a distillation guardrail, then swap them into MedGemma 1.5 | Done (1 seed): retrieval holds with little token drift, but the swap does not make MedGemma's answers more like its clean-cell answers; see [E1c](#e1c-tuned-medsiglip-swapped-into-medgemma-15-2026-12-25) |
 | E2 | The same in Gemma 4's encoder (MedGemma 2): does medical pretraining matter? | Planned |
 | E3 | MedGemma reads out predicted embeddings as findings text | Gate failed: on real labelled cells (CRIC, SIPaKMeD, Herlev) the predictor's output holds less class information than frozen tokens in the cell's box, so the MedGemma stage is not run with it; see [E3 gate](#e3-gate-does-the-predictor-carry-real-class-information-2026-12-26) |
+| E4 | A slide JEPA (I-JEPA on unlabelled slides) against a plain location token, both read through frozen MedGemma 1.5 on CRIC | Done (3 seeds): a box-token adapter lifts MedGemma from 0.16 to 0.64 balanced accuracy, 0.10 above a constant token; the first slide JEPA left the tower unchanged; a stronger one (E4b) is running; see [E4](#e4-slide-jepa-and-a-location-token-for-medgemma-2026-12-26) |
 
 ## S0: zero-shot overlap probe
 
@@ -184,3 +185,25 @@ Linear probes (class-balanced logistic regression, weight decay chosen on valida
 - So the MedGemma stage of E3 is not run with the predictor: an adapter cannot pass on information the predictor's output does not hold.
 - Why, most likely: the predictor squeezes the window into one vector trained to match the pooled embedding of a clean Cx22 cell, which is good for telling cells apart (E1) but drops detail the class needs. It also never saw real slides or real overlaps.
 - Caveats: CRIC cells have a fixed-size pseudo-box around the nucleus; SIPaKMeD labels whole slides (every slide has one class), so context alone gives the answer there; Herlev cells are single crops placed on a plain background at Cx22 scale, and the box inputs transfer worse than the pooled window there.
+
+## E4: slide JEPA and a location token for MedGemma (2026-12-26)
+
+Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e4-a-slide-jepa-against-a-plain-location-token-read-through-medgemma-plan-2026-12-26).
+
+**Arm 1, slide JEPA (linear gate).** MedSigLIP's last 4 blocks were trained for 3000 steps with an I-JEPA objective on 1,389 unlabelled slides (CCEDD, plus CRIC and SIPaKMeD slides outside every test split). The student's box tokens score the same as the frozen tower's: CRIC 6 classes 0.682 against 0.681 (w512), crowded cells 0.682 against 0.680, SIPaKMeD 0.974 against 0.974, Herlev transfer 0.602 against 0.611. The student barely moved (token cosine to the frozen tower 0.99995), because the frozen tower's tokens at hidden blocks were easy to predict from context (loss 0.86 to 0.04). The new `box+pooled` control does not beat `box` either (CRIC 0.674 against 0.681).
+
+**MedGemma 1.5, frozen, with one adapter token.** CRIC 512 px windows at 896 px; six options A to F; the class is read from the letter logits after "Answer:". The adapter adds an offset to the embedding of the word "cell". 1000 steps of 8 class-balanced cells; checkpoint chosen on validation. Test balanced accuracy over the E3 slide splits:
+
+| Arm | seed 0 | seed 1 | seed 2 | mean ± sd | crowded | isolated |
+|---|---|---|---|---|---|---|
+| zero-shot | 0.148 | 0.185 | 0.154 | 0.163 ± 0.016 | 0.157 | 0.166 |
+| constant token | 0.543 | 0.532 | 0.544 | 0.539 ± 0.005 | 0.551 | 0.466 |
+| box token, frozen tower | 0.672 | 0.634 | 0.606 | 0.638 ± 0.027 | 0.639 | 0.519 |
+| box token, slide-JEPA tower | 0.657 | 0.638 | 0.642 | 0.646 ± 0.008 | 0.650 | 0.522 |
+| *reference: linear probe on frozen box tokens* | | | | *0.681 ± 0.016* | | |
+
+- Zero-shot MedGemma is below chance (0.17): it answers ASC-US or LSIL for almost every cell.
+- Training only a constant token, with no cell information, takes it to 0.54. Most of the gain comes from teaching MedGemma the task and the label set.
+- The location token adds 0.10 on top (box against constant, every seed above the 0.03 bar). MedGemma with the token still scores below a linear probe on the same tokens (0.638 against 0.681), so the language model adds no class information here.
+- The two box arms differ by 0.008, inside the seed spread. Their towers are nearly identical, so this is the noise level of one adapter run (about 0.03 per seed), not a JEPA effect.
+

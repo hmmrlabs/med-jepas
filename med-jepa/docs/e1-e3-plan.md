@@ -109,6 +109,10 @@ The E3 gate showed that a predictor trained on synthetic composites loses class 
 
 The slide JEPA did not change the gate. Its box tokens score the same as the frozen tower's on CRIC 6 classes (w512: 0.682 against 0.681, seed sd 0.016), crowded cells (0.682 against 0.680), SIPaKMeD (0.974 against 0.974) and the Herlev transfer (0.602 against 0.611). This is a null for this run, not evidence against slide JEPAs: the student barely moved (token cosine to the frozen tower 0.99995 on held-out CRIC windows). The masked-token loss fell from 0.86 to 0.04 within 1000 steps, so the frozen tower's tokens at hidden blocks were easy to predict from context, and the predictor learned that without the tower having to change. A stronger arm 1 needs a harder target (deeper masking, or targets that carry less global context) or a less constrained student (higher learning rate, no guardrail, more blocks).
 
+### E4 MedGemma outcome (2026-12-26, 3 seeds)
+
+Test balanced accuracy on CRIC: zero-shot 0.163, constant token 0.539, box token from the frozen tower 0.638 ± 0.027, box token from the arm 1 student 0.646 ± 0.008 (linear probe reference 0.681). The location token helps MedGemma (box beats constant by 0.10). The slide JEPA does not, as expected from a student that did not move. Results in the README.
+
 ### E4b: a stronger slide JEPA (plan, 2026-12-26)
 
 Same data, steps, batch and gate as arm 1, with three changes, so that the student has to move:
