@@ -127,6 +127,7 @@ def pixel_targets(cells: list[e3.LabelledCell], size: int | None) -> dict[str, n
         )
         out["fine"][i] = high.reshape(4, n // 4, 4, n // 4).mean((1, 3)).ravel()
         x1, y1, x2, y2 = (int(round(v * n)) for v in frac)
+        x1, y1 = min(x1, n - 1), min(y1, n - 1)
         x2, y2 = max(x2, x1 + 1), max(y2, y1 + 1)
         out["box_fine"][i] = np.array([high[y1:y2, x1:x2].mean()], np.float32)
         out["box_dark"][i] = np.array([1 - grey[y1:y2, x1:x2].mean()], np.float32)
