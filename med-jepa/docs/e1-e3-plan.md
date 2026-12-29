@@ -177,6 +177,18 @@ Hypotheses, fixed now. Each is judged on 3 split seeds against frozen, and "drop
 
 A Herlev-only smoke test of the code (rank, cross and pixel measures, no probes) ran before this plan was written, so H2 to H4 are judged on CRIC and SIPaKMeD only; Herlev is reported for them but not judged. H1 needs the CRIC-trained probes, which the smoke test did not run.
 
+### E7 outcome (2026-12-29, 3 split seeds, one pretraining seed per student)
+
+H1 holds; H2, H3 and H4 fail. The students did not lose information. The Herlev pooled drop comes mostly from MedSigLIP's frozen attention-pooling head reading tokens the students moved.
+
+- **H1, the head reads moved tokens: holds.** Herlev transfer, frozen against E4b and E5b: `pooled` 0.772 ± 0.009 against 0.685 ± 0.037 (-0.087) and 0.667 ± 0.067 (-0.105); `meanpool` 0.747 ± 0.031 against 0.709 ± 0.025 (-0.038) and 0.733 ± 0.016 (-0.014). Both `meanpool` drops are less than half the `pooled` drop (E4b only just: 0.038 against 0.044), and neither is beyond 2 seed sd. E4 changes nothing (0.758 pooled, 0.735 meanpool). On frozen, the trained head is worth 0.025 over a plain mean.
+- **H2, a lossy copy: fails.** Ridge R^2 on CRIC `meanpool` is close in both directions: E4b 0.922 student to frozen against 0.932 back, E5b 0.938 against 0.943; the largest gap anywhere is 0.026 (E4b, SIPaKMeD), below the 0.05 threshold. E4 is 0.999 both ways.
+- **H3, fine detail goes first: fails.** Neither coarse nor fine pixel content drops. On CRIC and SIPaKMeD, every E4b and E5b R^2 is within about 0.01 of frozen or higher (SIPaKMeD fine content from box tokens rises from 0.658 to 0.679 and 0.671).
+- **H4, partial collapse: fails.** The largest RankMe drop is E4b `meanpool` on SIPaKMeD, -9.4%, under the 10% threshold; token rank does not drop anywhere.
+- The class probes reproduce the gates: CRIC box 0.681 frozen, 0.667 E4b, 0.676 E5b; SIPaKMeD box 0.975, 0.974, 0.973. Herlev box rises (0.611 to 0.634 and 0.660), but from one pretraining seed each.
+
+Reading: E4b and E5b changed the last blocks without discarding what frozen MedSigLIP carried, and without adding anything a linear probe can use on CRIC. "Training the tower costs global information", the reading written under E4b and E5b, is wrong as stated: the tokens kept it, and the pooling head that was not trained with them no longer reads it as well. By the rule fixed in the E8 plan, E8's Herlev condition is judged on `meanpool` (frozen 0.747 ± 0.031).
+
 ### E6: the indicator-light toy, measured
 
 A blog post ("Latent SSL doesn't touch grass", jchencxh.github.io, 2026-12-13) argues, with a thought experiment and no measurements, that two-view LeJEPA has no reason to encode a feature it can match its targets without. In the toy, a panel holds dial A, dial B and a light that is green when B = A and red when B = A + 1 (mod 8). With dial B covered, B can only be read from A and the light. A reply in a discussion of the post suggests masking would fix it. E6 builds the toy (64 px panels, a 6-block ViT on 8 px patches) and trains six arms with the same steps (4000), batch (256) and optimiser:
