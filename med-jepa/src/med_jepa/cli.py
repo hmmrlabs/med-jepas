@@ -8,7 +8,9 @@ from med_jepa.dials import ARMS, DialsConfig, run_dials
 from med_jepa.e1 import LOSSES, E1Config, run_e1
 from med_jepa.e1c import E1cConfig, run_e1c
 from med_jepa.e3 import E3Config, run_gate, summarize
+from med_jepa.e8 import report as e8_report
 from med_jepa.probe import DEFAULT_ENCODERS, ProbeConfig, run_probe
+from med_jepa.slide_jepa import ARMS as SLIDE_ARMS
 from med_jepa.slide_jepa import SlideJepaConfig, run_slide_jepa
 from med_jepa.surprise import SurpriseConfig, run_surprise
 
@@ -89,6 +91,9 @@ def main() -> None:
     sj.add_argument("--targets", type=int, default=4)
     sj.add_argument("--loss", choices=["mse", "barlow"], default="mse")
     sj.add_argument("--barlow-lambda", type=float, default=0.005)
+    sj.add_argument("--arm", choices=SLIDE_ARMS, default="latent", help="E8 objective")
+    sj.add_argument("--sigreg-weight", type=float, default=0.05)
+    sj.add_argument("--pixel-weight", type=float, default=1.0)
     sj.add_argument("--seed", type=int, default=0)
     sj.add_argument("--device", default="cuda")
     ad = commands.add_parser(
@@ -128,8 +133,18 @@ def main() -> None:
     au.add_argument("--sipakmed-dir", type=Path)
     au.add_argument("--herlev-dir", type=Path)
     au.add_argument("--output-dir", type=Path, default=Path("runs/e7_audit"))
+    au.add_argument(
+        "--gate",
+        action="append",
+        default=[],
+        metavar="NAME=DIR",
+        help="audit these gate dirs (under --runs-dir) against frozen e3_gate, not E4 to E5b",
+    )
     au.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     au.add_argument("--device", default="cuda")
+    er = commands.add_parser("e8-report", help="E8: each arm against the pre-registered rule")
+    er.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    er.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     di = commands.add_parser("e6-dials", help="E6: the indicator-light toy, measured")
     di.add_argument("--output-dir", type=Path, default=Path("runs/e6_dials"))
     di.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
@@ -153,8 +168,17 @@ def main() -> None:
                 herlev_dir=args.herlev_dir,
                 seeds=args.seeds,
                 device=args.device,
+                **(
+                    {"gates": {"frozen": "e3_gate", **dict(g.split("=", 1) for g in args.gate)}}
+                    if args.gate
+                    else {}
+                ),
             )
         )
+    if args.command == "e8-report":
+        out = e8_report(args.runs_dir, args.seeds)
+        (args.runs_dir / "e8_report.json").write_text(json.dumps(out, indent=1))
+        print(json.dumps(out, indent=1))
     if args.command == "e6-dials":
         run_dials(
             DialsConfig(
@@ -183,6 +207,9 @@ def main() -> None:
                 targets=args.targets,
                 loss=args.loss,
                 barlow_lambda=args.barlow_lambda,
+                arm=args.arm,
+                sigreg_weight=args.sigreg_weight,
+                pixel_weight=args.pixel_weight,
                 seed=args.seed,
                 device=args.device,
             )

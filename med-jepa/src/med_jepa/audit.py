@@ -27,8 +27,6 @@ from PIL import Image, ImageFilter
 
 from med_jepa import e3
 
-TOWERS = ("frozen", "e4", "e4b", "e5b")
-
 
 @dataclass
 class AuditConfig:
@@ -220,7 +218,8 @@ def run_audit(cfg: AuditConfig) -> dict:
         return e3.split([c.slide for c in cells], seed)
 
     frozen: dict = {}
-    for tower in TOWERS:
+    towers = ["frozen", *(t for t in cfg.gates if t != "frozen")]
+    for tower in towers:
         gate = cfg.runs_dir / cfg.gates[tower]
         print(f"tower {tower}: {gate}", flush=True)
         feats: dict = {}
@@ -297,7 +296,7 @@ def summarize(results: dict) -> dict:
         elif isinstance(node, (int, float)) and not isinstance(node, bool):
             out[prefix] = (float(node), 0.0)
 
-    for tower in TOWERS:
-        if tower in results:
-            walk(tower, results[tower])
+    for tower, node in results.items():
+        if tower != "config":
+            walk(tower, node)
     return out
