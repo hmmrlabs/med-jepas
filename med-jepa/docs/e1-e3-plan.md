@@ -154,3 +154,62 @@ E5a fails. The recomputed `box` probe matches E3 (CRIC 6 classes 0.683 ± 0.017 
 ### E5b outcome (2026-12-27, one pretraining seed)
 
 E5b fails the gate, so the MedGemma stage was not run. The Barlow Twins loss moved the student further than E4b's MSE (token cosine to the frozen tower 0.958 against 0.978) without helping the probes. CRIC 6 classes, box tokens: 0.676 ± 0.012 at w512 and 0.671 ± 0.014 at w384, against frozen 0.681 and 0.669, so no gain beyond the seed spread. CRIC abnormal and SIPaKMeD stay within 0.01. On the Herlev transfer, box tokens rise from 0.611 to 0.660, but pooled tokens fall from 0.772 to 0.667, so the "not worse on Herlev" condition fails. The MSE to the residual targets fell only from 1.32 to 1.05 (E4b reached 0.66), as expected for a loss that ignores scale and the shared directions. Reading: changing the loss did not change the E4b pattern. Training the last blocks to predict residual MedSigLIP tokens trades global (pooled) information for a little local information on Herlev, and none on CRIC. With E4, E4b, E5a and E5b, four uses of the slide JEPA have now failed the linear gate against frozen MedSigLIP.
+
+## E6 to E8: does a JEPA keep what the task needs? (plan, 2026-12-29)
+
+Four uses of the slide JEPA have failed the linear gate (E4, E4b, E5a, E5b). The pattern matches a common criticism of JEPA objectives: they learn whatever is easy to predict from context, and nothing in the loss makes them keep information a later task needs. E4's hidden tokens were easy to predict, so the student never moved (cosine 0.99995). E4b and E5b were forced to move, and Herlev pooled accuracy fell (0.772 to 0.685 and 0.667). E5a's predictor used the slide, but what it knew was already in the frozen tokens. E6 to E8 test that reading directly instead of trying a fifth variant.
+
+### E7: what did the students lose? (no training)
+
+Every gate run cached, per labelled cell, MedSigLIP's pooled vector, the 16 x 16 token grid and the box, for the frozen tower (`e3_gate`) and the E4, E4b and E5b students. The students replaced the last blocks and the final norm only, so the attention pooling head that makes `pooled` is still the frozen tower's, reading tokens it was not trained on. E7 reads the caches (CRIC at 512 px, SIPaKMeD at 810 px, Herlev) and measures, per tower:
+
+- **head:** the E3 probes on `pooled`, on `meanpool` (the plain mean of the token grid) and on `box`, for CRIC 6 classes, SIPaKMeD 5 classes and the Herlev transfer (trained on CRIC at each gate's own window, normal against abnormal).
+- **cross:** ridge R^2 from student features to frozen features and back, on held-out slides (Herlev: held-out images), for `meanpool` and `box`.
+- **rank:** RankMe of `meanpool`, `box` and of 100,000 sampled tokens.
+- **pixels:** ridge R^2 from `meanpool` and `box` to the window at 4 x 4 in RGB (coarse), the high-pass magnitude on a 4 x 4 grid (fine), and the box's own high-pass magnitude and darkness.
+
+Hypotheses, fixed now. Each is judged on 3 split seeds against frozen, and "drop" means larger than 2 seed sd.
+
+- **H1, the head reads moved tokens.** If, on the Herlev transfer, E4b's and E5b's `meanpool` drop is less than half their `pooled` drop, then the "lost global information" reading of E4b and E5b is wrong: the frozen pooling head is reading moved tokens. If `meanpool` drops as much as `pooled`, the information is gone from the tokens.
+- **H2, a lossy copy.** For E4b and E5b, R^2 student to frozen is lower than frozen to student by more than 0.05 on CRIC `meanpool`. E4 is expected to be symmetric.
+- **H3, fine detail goes first.** For E4b and E5b, the fine-content R^2 drops more than the coarse-content R^2 on CRIC and SIPaKMeD.
+- **H4, partial collapse.** A RankMe drop of more than 10% against frozen on any feature counts as partial collapse.
+
+A Herlev-only smoke test of the code (rank, cross and pixel measures, no probes) ran before this plan was written, so H2 to H4 are judged on CRIC and SIPaKMeD only; Herlev is reported for them but not judged. H1 needs the CRIC-trained probes, which the smoke test did not run.
+
+### E6: the indicator-light toy, measured
+
+A blog post ("Latent SSL doesn't touch grass", jchencxh.github.io, 2026-12-13) argues, with a thought experiment and no measurements, that two-view LeJEPA has no reason to encode a feature it can match its targets without. In the toy, a panel holds dial A, dial B and a light that is green when B = A and red when B = A + 1 (mod 8). With dial B covered, B can only be read from A and the light. A reply in a discussion of the post suggests masking would fix it. E6 builds the toy (64 px panels, a 6-block ViT on 8 px patches) and trains six arms with the same steps (4000), batch (256) and optimiser:
+
+| Arm | Objective |
+| :--- | :--- |
+| `lejepa` | Two views (tint; flip and tint), LeJEPA: view-matching MSE to the views' mean plus SIGReg (lambda 0.05, 256 slices) |
+| `lejepa_mask` | The same, and each view also loses 1 to 3 random grey rectangles |
+| `ijepa` | I-JEPA: 4 target blocks of 10 to 20% of the grid, EMA target encoder, narrow predictor |
+| `mae` | Masked autoencoder: 75% of patches hidden, normalized pixels of the hidden patches predicted |
+| `supervised` | Cross-entropy on A, B and the light, with dial B covered half the time (ceiling) |
+| `random` | The untrained encoder (floor) |
+
+Two light conditions: 8 px at full colour, and 3 px at 15% contrast to the grey background (the faint, task-relevant feature). Probes read the tokens pooled to a 2 x 2 grid, on fixed probe panels (20,000 train, 5,000 validation, 5,000 test): the E3 linear probe and a one-hidden-layer MLP probe, for A, B and the light, on full panels and with dial B covered. 3 seeds.
+
+Primary readouts. B with dial B covered is an AND of A and the light, which a linear probe cannot compute even when both are encoded (in a smoke run, every arm sat near 0.45 with the linear probe while the light was decodable), so it is read with the MLP probe. The light itself is read with the linear probe on full panels.
+
+- **The post's failure is reproduced** for an arm if, with the faint light, its linear light accuracy on full panels is at most 0.6 while its A accuracy is at least 0.9, and its covered-B MLP accuracy is at most 0.6. `supervised` must reach 0.95 on covered B, or the toy is broken.
+- **Masking fixes it** if `lejepa_mask` beats `lejepa` on covered B (MLP) by at least 0.2 and by more than 2 seed sd.
+- **Reconstruction keeps it** if `mae` beats both `lejepa` and `ijepa` on the faint light by more than 2 seed sd.
+- `random` is the floor: a learned arm below it on the light has discarded what random features carried.
+
+### E8: four objectives on the E4b setup
+
+Same slides, windows, steps (3000), batch (32), 8 trained blocks, tower learning rate 1e-4 and gate as E4b, now with 3 pretraining seeds per arm (E4b had one):
+
+1. `mse`: E4b again (residual targets from the frozen tower, MSE).
+2. `self_sigreg`: LeJEPA-style, with targets from the student's own full-window tokens instead of the frozen tower's, and SIGReg (lambda 0.05) on the window's mean token.
+3. `mse_pixels`: E4b plus a pixel term: a small decoder on the student's tokens predicts the normalized pixels of the hidden blocks (weight 1).
+4. `mim`: masked image modelling with no latent target (SimMIM-style: hidden patches replaced by a mask token at the input, normalized pixels predicted). This is the masked-autoencoder arm that E1 planned and never ran.
+
+Pass rule, fixed now: student box tokens beat frozen box tokens on CRIC 6 classes (best window) by more than the seed spread (frozen 0.681), and the Herlev transfer is not worse than frozen by more than the seed spread. Which Herlev input is judged depends on E7 H1 and is fixed before E8 runs: `pooled` (frozen 0.772) if H1 fails, `meanpool` if H1 holds. The MedGemma stage runs only for an arm that passes. E8 is not coded yet. At about E4b's 1.7 hours per arm and seed, all 12 runs take about 20 hours.
+
+### E9: echo (blocked)
+
+The strongest outside evidence for JEPA is on echo video (EchoJEPA). E9 would compare the released EchoJEPA-L, MedSigLIP on frames, VideoMAE and a supervised model at 1%, 10% and 100% of the labels, for ejection fraction and view. No echo data is on Spark. EchoNet-Dynamic (Stanford AIMI) and CAMUS (CREATIS) both need registration and allow non-commercial research use only.

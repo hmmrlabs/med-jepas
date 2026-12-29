@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 
 from med_jepa.adapter import AdapterConfig, run_adapter
+from med_jepa.audit import AuditConfig, run_audit
+from med_jepa.dials import ARMS, DialsConfig, run_dials
 from med_jepa.e1 import LOSSES, E1Config, run_e1
 from med_jepa.e1c import E1cConfig, run_e1c
 from med_jepa.e3 import E3Config, run_gate, summarize
@@ -118,7 +120,52 @@ def main() -> None:
     su.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     su.add_argument("--batch-size", type=int, default=64)
     su.add_argument("--device", default="cuda")
+    au = commands.add_parser(
+        "e7-audit", help="E7: what the slide-JEPA students lost, from the cached gate tokens"
+    )
+    au.add_argument("--runs-dir", type=Path, default=Path("runs"))
+    au.add_argument("--cric-dir", type=Path)
+    au.add_argument("--sipakmed-dir", type=Path)
+    au.add_argument("--herlev-dir", type=Path)
+    au.add_argument("--output-dir", type=Path, default=Path("runs/e7_audit"))
+    au.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    au.add_argument("--device", default="cuda")
+    di = commands.add_parser("e6-dials", help="E6: the indicator-light toy, measured")
+    di.add_argument("--output-dir", type=Path, default=Path("runs/e6_dials"))
+    di.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
+    di.add_argument(
+        "--lights",
+        nargs="+",
+        default=["8:1.0", "3:0.15"],
+        help="light conditions as SIZE:CONTRAST",
+    )
+    di.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    di.add_argument("--steps", type=int, default=6000)
+    di.add_argument("--device", default="cuda")
     args = parser.parse_args()
+    if args.command == "e7-audit":
+        run_audit(
+            AuditConfig(
+                output_dir=args.output_dir,
+                runs_dir=args.runs_dir,
+                cric_dir=args.cric_dir,
+                sipakmed_dir=args.sipakmed_dir,
+                herlev_dir=args.herlev_dir,
+                seeds=args.seeds,
+                device=args.device,
+            )
+        )
+    if args.command == "e6-dials":
+        run_dials(
+            DialsConfig(
+                output_dir=args.output_dir,
+                arms=args.arms,
+                lights=[(int(v.split(":")[0]), float(v.split(":")[1])) for v in args.lights],
+                seeds=args.seeds,
+                steps=args.steps,
+                device=args.device,
+            )
+        )
     if args.command == "train-slide-jepa":
         run_slide_jepa(
             SlideJepaConfig(
