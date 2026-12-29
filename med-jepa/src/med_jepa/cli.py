@@ -140,7 +140,7 @@ def main() -> None:
         help="light conditions as SIZE:CONTRAST",
     )
     di.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
-    di.add_argument("--steps", type=int, default=6000)
+    di.add_argument("--steps", type=int, default=4000)
     di.add_argument("--device", default="cuda")
     args = parser.parse_args()
     if args.command == "e7-audit":
