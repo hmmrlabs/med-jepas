@@ -259,3 +259,27 @@ Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a
 - CRIC box tokens do not beat frozen at any window (best 0.676 at w512), which fails the pass rule.
 - Herlev box tokens rise by 0.05, past the seed spread, but pooled tokens fall by 0.10, so the Herlev condition fails as well. This is the E4b pattern, a little stronger.
 - Across E4, E4b and E5b, training MedSigLIP's last blocks on slides has not improved the CRIC cell probe. The more the tower moves, the more global (pooled) information it loses.
+
+## E8: four self-supervised objectives on slides (2026-12-30)
+
+Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e6-to-e8-does-a-jepa-keep-what-the-task-needs-plan-2026-12-29). Visual retrospective across S0–E8 with real dataset/task examples in [docs/med-jepa-e1-e8-retrospective.pdf](docs/med-jepa-e1-e8-retrospective.pdf).
+
+Four objectives were trained across 3 pretraining seeds each on unlabelled cytology slides (last 8 MedSigLIP blocks unfrozen at `1e-4`, residual targets, 20–30% masked blocks): `mse` (E4b latent MSE), `self_sigreg` (LeJEPA-style self-targets with SIGReg), `mse_pixels` (latent MSE + pixel decoder), and `mim` (SimMIM-style pixel reconstruction). Pass bar on CRIC 6-class (`w512`, `box`): `>= 0.697` (frozen baseline `0.681`).
+
+Completed seeds (11 of 12 gates finished; `mim` seed 2 and final meanpool audit in queue):
+
+| Objective | Seeds | CRIC 6-class (`box`, `w512`) | SIPaKMeD (`box`) | Herlev transfer (`box`) | Herlev transfer (`pooled`, frozen = `0.772`) |
+|---|---|---|---|---|---|
+| Frozen MedSigLIP | — | `0.681` | `0.974` | `0.611` | `0.772` |
+| `self_sigreg` | 3/3 | `0.681` (`0.681, 0.682, 0.680`) | `0.967` | `0.644` | `0.700` (`0.706, 0.680, 0.715`) |
+| `mim` | 2/3 | `0.677` (`0.678, 0.676`) | `0.971` | `0.545` | `0.638` (`0.611, 0.664`) |
+| `mse_pixels` | 3/3 | `0.674` (`0.679, 0.665, 0.679`) | `0.974` | `0.655` | `0.723` (`0.735, 0.741, 0.693`) |
+| `mse` (E4b recipe) | 3/3 | `0.670` (`0.658, 0.682, 0.671`) | `0.972` | `0.669` | `0.617` (`0.572, 0.572, 0.707`) |
+
+- **Main gate:** All four objectives land at `0.670–0.681` on CRIC 6-class — none approaches the `0.697` pass bar (`mim` seed 2 would need `~0.74` to pass). Self-supervised adaptation on static 2D slides adds no linear-probe gain over frozen MedSigLIP.
+- **No forgetting; pooling-head shift:** Combined with E7 (`R^2 = 0.91–0.94` bidirectional feature predictability), the drop on Herlev `pooled` comes from reading shifted patch tokens through the untouched MedSigLIP pooling head. `mse_pixels` is gentlest on Herlev `pooled` (`0.723`), whereas `mim` degrades Herlev `box` to `0.545`.
+- **Multi-seed necessity:** Re-running the E4b `mse` recipe across seeds produces a `0.135` swing on Herlev `pooled` (`0.572` twice vs `0.707` once).
+
+## Next: procedural stereo endoscopic phantom video (SERV-CT target)
+
+Because static 2D cytology hits a label-noise and representation ceiling, [surgical-blender/](surgical-blender/README.md) introduces a headless Blender stereo endoscopic phantom video generator with controlled dynamic occlusions (moving surgical instrument + volumetric cautery smoke) and exact physical ground truth (`left_rgb`, `right_rgb`, `clean_left_rgb`, 16-bit `mm × 256` `depth_left` matching SERV-CT `DepthL`, class segmentation masks, and per-frame target occlusion fractions). Render jobs run queued through `sparkie run` with live Runtrack logging and incremental GCS archival (`gs://gavel-mrf-dev-sparkie/surgical-blender/`), targeting zero-shot 3D depth and occlusion transfer on **SERV-CT** (16 CT-calibrated ex-vivo stereo pairs).

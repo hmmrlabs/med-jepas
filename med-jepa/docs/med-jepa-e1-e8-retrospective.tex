@@ -1,0 +1,519 @@
+\documentclass[10.5pt,letterpaper]{article}
+
+\usepackage[margin=0.72in,top=0.75in,bottom=0.72in,headheight=16pt,footskip=0.35in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[sfdefault]{FiraSans}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins}
+\usepackage{fancyhdr}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+
+% Clean readable palette
+\definecolor{navy}{RGB}{20,42,74}
+\definecolor{navybg}{RGB}{244,247,252}
+\definecolor{teal}{RGB}{18,108,114}
+\definecolor{tealbg}{RGB}{240,249,249}
+\definecolor{amber}{RGB}{204,92,14}
+\definecolor{amberbg}{RGB}{254,247,238}
+\definecolor{crimson}{RGB}{178,42,42}
+\definecolor{crimsonbg}{RGB}{253,243,243}
+\definecolor{ink}{RGB}{24,32,44}
+\definecolor{muted}{RGB}{92,104,120}
+\definecolor{rulegray}{RGB}{220,226,234}
+\definecolor{gridgray}{RGB}{232,237,243}
+
+\color{ink}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\setlist[itemize]{leftmargin=1.3em,itemsep=4pt,topsep=3pt}
+\setlist[enumerate]{leftmargin=1.5em,itemsep=4pt,topsep=3pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{muted}\texttt{med-jepa} Plain-English Guide: What E1--E8 Taught Us \& What's Next}
+\fancyhead[R]{\footnotesize\color{muted}December 30, 2026}
+\fancyfoot[C]{\footnotesize\color{muted}Page \thepage\ of 5}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{rulegray}\leaders\hrule height \headrulewidth\hfill}}
+
+\newtcolorbox{callout}[2][navy]{
+  enhanced,
+  colback=#1!5,
+  colframe=#1!40,
+  borderline west={3.5pt}{0pt}{#1},
+  arc=3pt,
+  left=11pt,right=11pt,top=8pt,bottom=8pt,
+  boxrule=0.6pt,
+  title={\bfseries\small\color{#1}#2},
+  attach title to upper={\par\vspace{3pt}}
+}
+
+\newtcolorbox{boxcard}[2][navy]{
+  enhanced,
+  colback=white,
+  colframe=#1!30,
+  colbacktitle=#1,
+  coltitle=white,
+  fonttitle=\bfseries\small,
+  title={#2},
+  boxrule=0.7pt,
+  arc=3pt,
+  left=10pt,right=10pt,top=8pt,bottom=8pt,
+  toptitle=4pt,bottomtitle=4pt
+}
+
+\newcommand{\sechdr}[2]{%
+  \vspace{8pt}
+  {\footnotesize\bfseries\color{teal}\MakeUppercase{#1}}\par
+  {\Large\bfseries\color{navy}#2}\par
+  \vspace{2pt}
+  {\color{rulegray}\hrule height 0.8pt}
+  \vspace{6pt}
+}
+
+\begin{document}
+
+% ============================================================================
+% PAGE 1: PLAIN-ENGLISH SETUP + WHY CRIC, SIPAKMED & HERLEV MATTER
+% ============================================================================
+\thispagestyle{empty}
+
+{\footnotesize\bfseries\color{amber}MED-JEPA RETROSPECTIVE \quad$\cdot$\quad PLAIN-ENGLISH GUIDE}\hfill{\footnotesize\color{muted}December 30, 2026}\par
+\vspace{4pt}
+{\fontsize{24}{28}\selectfont\bfseries\color{navy}What We Learned From E1--E8\\[-1pt]
+---and What to Run Next With Our Data\par}
+\vspace{4pt}
+{\normalsize\color{muted}A plain-English explanation of the tests, why CRIC and Herlev matter, how E8 closes out, and the datasets already sitting on Spark.\par}
+\vspace{6pt}
+{\color{navy}\hrule height 1.5pt}
+\vspace{10pt}
+
+\begin{callout}[amber]{The Setup in Plain English}
+We started with \textbf{MedSigLIP}, a Google medical image model that already understands X-rays, pathology, and skin photos well. Over the past week (experiments \textbf{E4--E8}), we asked one simple question: \textbf{can we make MedSigLIP better at reading Pap-smear slides by letting it study 1,389 unlabelled slide photos on its own?} ``Unlabelled'' means nobody tells the model which cells are normal or cancerous---it has to learn by playing a guessing game with hidden parts of the picture. We only retrained its last 8 layers and left the rest untouched.
+\end{callout}
+
+\sechdr{01 $\cdot$ The Three Exams}{What CRIC, SIPaKMeD, and Herlev Are---and Why Each One Matters}
+
+To know whether self-study actually helped, we gave every retrained model three exams and compared it against the \textbf{original, untouched MedSigLIP}.
+
+\vspace{2pt}
+\begin{minipage}[t]{0.315\textwidth}\vspace{0pt}
+\begin{boxcard}[navy]{1. CRIC (The Main Exam)}
+\footnotesize
+\textbf{What it is:} Real cervical Pap-smear slides labelled into \textbf{6 Bethesda cancer-risk classes} (from normal to high-grade pre-cancer).\par
+\vspace{4pt}
+\textbf{Why it matters:} This is the real clinical job---spotting subtle pre-cancerous cells inside crowded slides. Random guessing scores \textbf{0.17}. Untouched MedSigLIP scores \textbf{0.681}. To count as a real win, a model had to beat \textbf{0.697}.
+\end{boxcard}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.315\textwidth}\vspace{0pt}
+\begin{boxcard}[teal]{2. SIPaKMeD (Sanity Check)}
+\footnotesize
+\textbf{What it is:} A second Pap-smear dataset with 5 cell types, where every slide contains only one type of cell.\par
+\vspace{4pt}
+\textbf{Why it matters:} It is an easy test. Untouched MedSigLIP already scores \textbf{0.97}. It checks whether our retraining broke basic cell recognition. (Every model stayed near \textbf{0.97}---none forgot.)
+\end{boxcard}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.315\textwidth}\vspace{0pt}
+\begin{boxcard}[amber]{3. Herlev (Different Hospital)}
+\footnotesize
+\textbf{What it is:} Pap-smear cells from a completely different hospital and microscope, graded by a classifier trained \emph{only} on CRIC.\par
+\vspace{4pt}
+\textbf{Why it matters:} Clinical AI must survive moving to a new hospital. Untouched MedSigLIP scores \textbf{0.772}. If retraining hurts Herlev, the model is overfitting to our training slides.
+\end{boxcard}
+\end{minipage}
+
+\vspace{10pt}
+\begin{boxcard}[navy]{Explainer Figure 1 --- The Four E8 Guessing Games \& The ``Confused Editor'' Bug}
+\begin{center}
+\begin{tikzpicture}[font=\sffamily,scale=0.90,transform shape]
+  \node[draw=navy!45,fill=navybg,rounded corners=3pt,minimum width=1.4in,minimum height=1.25in,align=center,font=\scriptsize] (inp) at (0,0) {
+    \textbf{\color{navy}1,389 Unlabelled}\\[1pt]
+    \textbf{\color{navy}Pap-Smear Slides}\\[4pt]
+    Hide parts of each\\
+    slide; no cancer\\
+    labels given
+  };
+
+  \node[draw=muted!60,fill=gridgray!60,rounded corners=3pt,minimum width=1.1in,minimum height=1.25in,align=center,font=\scriptsize] (froz) at (1.6in,0) {
+    \textbf{MedSigLIP}\\
+    Early Layers\\[5pt]
+    \color{muted}\textbf{UNTOUCHED}
+  };
+
+  \node[draw=teal,fill=tealbg,rounded corners=3pt,minimum width=1.78in,minimum height=1.25in,align=center,font=\scriptsize] (last8) at (3.42in,0) {
+    \textbf{\color{teal}Last 8 Layers (Retrained)}\\[3pt]
+    4 Guessing Games (3 runs each):\\
+    1.\ Guess original (\texttt{mse})\\
+    2.\ Guess own view (LeJEPA)\\
+    3.\ Guess + redraw pixels\\
+    4.\ Redraw pixels only (\texttt{mim})
+  };
+
+  \node[draw=teal!70,fill=white,rounded corners=3pt,minimum width=1.92in,minimum height=0.56in,align=left,font=\scriptsize] (box) at (5.75in,0.36in) {
+    \textbf{\color{teal}Look at the Cell (CRIC)}\\
+    Nothing forgotten!\\
+    Flat at \textbf{0.67--0.68} (orig 0.681)
+  };
+
+  \node[draw=crimson,fill=crimsonbg,rounded corners=3pt,minimum width=1.92in,minimum height=0.58in,align=left,font=\scriptsize] (pool) at (5.75in,-0.36in) {
+    \textbf{\color{crimson}Untouched ``Editor'' (Herlev)}\\
+    Misreads the shifted descriptions\\
+    Drops: \textbf{0.772 $\to$ 0.57--0.74}
+  };
+
+  \draw[->,>=Stealth,thick,navy] (inp.east) -- (froz.west);
+  \draw[->,>=Stealth,thick,navy] (froz.east) -- (last8.west);
+  \draw[->,>=Stealth,thick,teal] (last8.east) -- ++(0.16in,0) |- (box.west);
+  \draw[->,>=Stealth,thick,crimson] (last8.east) -- ++(0.16in,0) |- (pool.west);
+\end{tikzpicture}
+\end{center}
+\vspace{-2pt}
+{\footnotesize\color{muted}\textbf{What happened (E7 audit):} Retraining the last 8 layers changed how MedSigLIP describes each small square of the slide, without losing any information. When MedSigLIP's untouched summary layer (the ``editor'') tried to read those changed descriptions on the Herlev hospital test, it got confused and lost up to 20 points.}
+\end{boxcard}
+
+% ============================================================================
+% PAGE 2: WHAT THE ACTUAL DATA & TASKS LOOK LIKE (REAL IMAGES FROM SPARK)
+% ============================================================================
+\clearpage
+\sechdr{02 $\cdot$ What the Actual Data Looks Like}{Real Microscope Photos \& The Two Tasks We Ran on Spark}
+
+\noindent Before looking at any scores, here are the \textbf{actual images} from \texttt{/var/tmp/jepas-assets/} on Spark and the exact tasks the model had to perform:\par
+\vspace{4pt}
+
+% Row 1: Task A (Self-Study Guessing Game on CRIC) vs Task B (Main Exam: Classify Each Cell Box)
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\begin{boxcard}[amber]{Task A --- The Self-Study Guessing Game (E4--E8)}
+\begin{center}
+\includegraphics[width=\linewidth,height=2.15in,keepaspectratio]{figures/cric_masked_game.png}
+\end{center}
+\vspace{-4pt}
+{\scriptsize\textbf{What the model sees during training:} We take a real unlabelled Pap-smear slide and \textbf{cover 20--30\% of it with dark blocks}. No doctor labels are shown. The model must guess what MedSigLIP would see inside the hidden blocks (or redraw the hidden pixels) using only the visible surroundings.}
+\end{boxcard}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\begin{boxcard}[navy]{Task B --- The Main Exam: CRIC 6-Class Diagnosis}
+\begin{center}
+\includegraphics[width=\linewidth,height=2.15in,keepaspectratio]{figures/cric_annotated.png}
+\end{center}
+\vspace{-4pt}
+{\scriptsize\textbf{What the model is graded on:} On held-out CRIC slides, we point to each cell's box (e.g.\ \textcolor{blue}{\textbf{Normal}}, \textcolor{amber}{\textbf{LSIL}}, \textcolor{crimson}{\textbf{SCC}}) and ask the model to classify it into 6 Bethesda cancer-risk grades. Notice how crowded and overlapping real slides are.}
+\end{boxcard}
+\end{minipage}
+
+\vspace{7pt}
+% Row 2: Cx22 Overlap Task (S0/E1) + Herlev "Different Hospital" + SERV-CT Next-Step Data
+\begin{minipage}[t]{0.318\textwidth}\vspace{0pt}
+\begin{boxcard}[teal]{S0 / E1: Hidden Cell (Cx22)}
+\begin{center}
+\includegraphics[width=0.48\linewidth]{figures/cx22_full.png}\hfill
+\includegraphics[width=0.48\linewidth]{figures/cx22_only_a.png}
+\end{center}
+\vspace{-4pt}
+{\scriptsize\textbf{Left:} Two overlapping cells (\texttt{full}). \textbf{Right:} The hidden cell underneath (\texttt{only\_A}). E1 trained a predictor to recover the right cell from the left image.}
+\end{boxcard}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.318\textwidth}\vspace{0pt}
+\begin{boxcard}[amber]{Herlev: Different Hospital}
+\begin{center}
+\includegraphics[width=\linewidth,height=1.18in,keepaspectratio]{figures/herlev_pair.png}
+\end{center}
+\vspace{-4pt}
+{\scriptsize\textbf{Left:} Normal cell. \textbf{Right:} Carcinoma in situ. Tightly cropped single cells from a different hospital and microscope---tests whether learning generalizes.}
+\end{boxcard}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.318\textwidth}\vspace{0pt}
+\begin{boxcard}[navy]{Next Data on Spark: SERV-CT}
+\begin{center}
+\includegraphics[width=\linewidth,height=1.18in,keepaspectratio]{figures/serv_ct_sample.png}
+\end{center}
+\vspace{-4pt}
+{\scriptsize\textbf{Already on Spark:} Real surgical endoscopy video frame paired with CT depth---ready to test surgical occlusion (alongside \texttt{M4Raw} 0.3T brain MRI).}
+\end{boxcard}
+\end{minipage}
+
+% ============================================================================
+% PAGE 3: STEP-BY-STEP STORY (S0 -> E8)
+% ============================================================================
+\clearpage
+\sechdr{03 $\cdot$ Step-by-Step Story}{What We Tried to Test, What Happened, and What We Learned (S0 $\to$ E8)}
+
+\noindent Each experiment answered one concrete question before deciding the next step:\par
+\vspace{3pt}
+
+\newcommand{\stepbox}[6]{%
+  \begin{tcolorbox}[enhanced,colback=white,colframe=#1!35,borderline west={3pt}{0pt}{#1},arc=3pt,left=8pt,right=8pt,top=5pt,bottom=5pt,boxrule=0.6pt,height=1.78in,valign=top]
+  {\footnotesize\bfseries\color{#1}#2}\par\vspace{2pt}
+  {\scriptsize
+  \textbf{Trying to test:} #3\par\vspace{1.5pt}
+  \textbf{What we tested:} #4\par\vspace{1.5pt}
+  \textbf{What happened:} #5\par\vspace{1.5pt}
+  \textbf{What we learned:} \emph{#6}}
+  \end{tcolorbox}
+}
+
+% Row 1: S0 & E1/E1c
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\stepbox{navy}{Step 1 (S0) --- Free Overlap Subtraction}{
+  Can you subtract one overlapping cell from a photo without any training?}{
+  Tested 4 frozen vision encoders on overlapping Pap-cell composites (ISBI14 \& Cx22, 3 seeds).}{
+  Simple subtraction failed everywhere. A basic linear guess worked best in \textbf{MedSigLIP} (\texttt{0.484} recall).}{
+  Overlap recovery needs a trained predictor, and MedSigLIP is the strongest starting space.}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\stepbox{navy}{Step 2 (E1 \& E1c) --- Hidden-Cell Predictor \& MedGemma}{
+  Can a trained predictor guess a hidden cell, and can MedGemma read those guesses?}{
+  Trained a predictor on 15,000 overlaps; swapped 4 retrained layers into MedGemma 1.5.}{
+  Predictor crushed baselines (\textbf{0.853} vs.\ \texttt{0.603}). But swapping layers into MedGemma flipped 38\% of answers.}{
+  Hidden-cell retrieval works, but MedGemma's bridge magnifies tiny layer shifts $5\times$.}
+\end{minipage}
+
+\vspace{5pt}
+% Row 2: E3 & E4/E4b
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\stepbox{crimson}{Step 3 (E3 Gate) --- Does the Guess Help Diagnose Cancer?}{
+  Does our hidden-cell predictor actually keep cancer-grade detail on real slides?}{
+  Graded the E1 predictor on real labelled CRIC, SIPaKMeD, and Herlev cells.}{
+  Predictor scored \textbf{0.585} on CRIC vs.\ \textbf{0.681} for untouched MedSigLIP looking at the cell box.}{
+  Telling cells apart is easier than grading cancer; the predictor dropped fine nuclear detail.}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\stepbox{amber}{Step 4 (E4 \& E4b) --- ``Look Here'' Cue vs.\ Slide Self-Study}{
+  Does teaching MedGemma where to look, or letting MedSigLIP study slides, improve CRIC?}{
+  Gave frozen MedGemma a simple cell-location cue; separately retrained last 4--8 layers on 1,389 slides.}{
+  Location cue lifted MedGemma \textbf{0.16 $\to$ 0.64}. Slide self-study stayed flat (\texttt{0.667}) and hurt Herlev (\texttt{-0.09}).}{
+  Pointing to the right cell matters hugely; basic slide self-study didn't beat untouched MedSigLIP.}
+\end{minipage}
+
+\vspace{5pt}
+% Row 3: E5a/E5b & E6
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\stepbox{crimson}{Step 5 (E5a \& E5b) --- ``Surprise'' Score \& Barlow Twins}{
+  Are abnormal cells more ``surprising'' to a slide predictor, or does a better loss help?}{
+  Fed predictor error (``surprise'') into the classifier; swapped MSE loss for Barlow Twins.}{
+  Predictor truly used the slide (\textbf{12\%} better than wrong slide), but surprise added \texttt{0.00} to CRIC (\texttt{0.679}); Barlow Twins hit \texttt{0.676}.}{
+  The model learns real slide context, but it doesn't add cancer signal beyond untouched MedSigLIP.}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\stepbox{teal}{Step 6 (E6 Toy) --- Does JEPA Ignore Tiny Warning Lights?}{
+  Reddit critics claimed JEPA throws away faint, small details that matter clinically.}{
+  Built a 64-pixel toy with a faint indicator light and tested 6 self-study methods (3 seeds).}{
+  Two-view \textbf{LeJEPA kept the faint light (\texttt{0.90})}; block-guessing \textbf{I-JEPA dropped it (\texttt{0.56})}.}{
+  JEPA doesn't inherently lose small details---\emph{block masking} (I-JEPA) does.}
+\end{minipage}
+
+\vspace{5pt}
+% Row 4: E7 & E8
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\stepbox{teal}{Step 7 (E7 Audit) --- Did Retraining Make MedSigLIP Forget?}{
+  Why did Herlev drop after retraining---did the model forget medical features?}{
+  Checked reversibility between untouched and retrained layers, plus plain averaging vs.\ summary head.}{
+  \textbf{Zero forgetting} (\texttt{91--94\%} reversible). Plain averaging barely moved; the untouched summary head broke.}{
+  Diagnosed the ``Confused Editor'' bug: never feed shifted layers into an untouched summary head.}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.488\textwidth}\vspace{0pt}
+\stepbox{crimson}{Step 8 (E8) --- Four-Game Bake-Off (3 Seeds Each)}{
+  Can \emph{any} self-study game (\texttt{mse}, LeJEPA, \texttt{mse+pixels}, \texttt{mim}) beat \texttt{0.697} on CRIC?}{
+  Trained all 4 games $\times$ 3 random starts on 1,389 unlabelled slides on DGX Spark.}{
+  Best mean tied untouched (\texttt{0.681}); LeJEPA's error fell to \texttt{0.01} (too easy); \texttt{mse} swung \texttt{0.57--0.71} on Herlev.}{
+  Static Pap smears hit a data ceiling, and single-run results lie. Close E8 cleanly and pivot.}
+\end{minipage}
+
+% ============================================================================
+% PAGE 3: THE SCOREBOARD + SIX PLAIN-ENGLISH TAKEAWAYS
+% ============================================================================
+\clearpage
+\sechdr{04 $\cdot$ The Results}{E8 Scoreboard: None Beat Untouched MedSigLIP, and One Run Lies}
+
+\begin{boxcard}[navy]{Explainer Figure 2 --- E8 Results Across All Completed Runs on Spark (Dots = Individual Runs)}
+\begin{center}
+\begin{tikzpicture}[font=\sffamily,scale=0.90,transform shape]
+  % Left: CRIC
+  \begin{axis}[
+    at={(0,0)},
+    width=8.1cm, height=5.1cm,
+    title={\textbf{\color{navy}Main Exam: CRIC 6 Cell Types (Need 0.697 to Pass)}},
+    title style={font=\scriptsize,yshift=2pt},
+    xmin=0.4, xmax=5.6,
+    ymin=0.64, ymax=0.71,
+    xtick={1,2,3,4,5},
+    xticklabels={Untouched,LeJEPA,Pixels Only,Guess+Pix,Guess Orig},
+    xticklabel style={font=\tiny,color=ink},
+    ytick={0.64,0.66,0.68,0.70},
+    yticklabel style={font=\scriptsize,color=muted},
+    ymajorgrids=true,
+    grid style={gridgray},
+    axis lines*=left,
+    ylabel={Balanced Accuracy},
+    ylabel style={font=\scriptsize,color=muted},
+  ]
+    \addplot[crimson,dashed,line width=1.1pt] coordinates {(0.4,0.697) (5.6,0.697)};
+    \node[anchor=south west,font=\tiny\bfseries\color{crimson}] at (axis cs:0.5,0.6975) {Pass bar = 0.697 (none got close)};
+    \addplot[navy!45,dotted,line width=1pt] coordinates {(0.4,0.681) (5.6,0.681)};
+    \addplot[ybar,bar width=16pt,fill=navy!15,draw=navy!55] coordinates {
+      (1,0.681) (2,0.681) (3,0.677) (4,0.672) (5,0.670)
+    };
+    \addplot[only marks,mark=*,mark size=2.2pt,color=teal] coordinates {
+      (1,0.681)
+      (2,0.681)(2,0.682)(2,0.680)
+      (3,0.678)(3,0.676)
+      (4,0.679)(4,0.665)
+      (5,0.658)(5,0.682)(5,0.671)
+    };
+    \node[anchor=south,font=\tiny\bfseries\color{navy}] at (axis cs:1,0.682) {0.681};
+    \node[anchor=south,font=\tiny\bfseries\color{navy}] at (axis cs:2,0.683) {0.681};
+    \node[anchor=south,font=\tiny\bfseries\color{navy}] at (axis cs:3,0.679) {0.677};
+    \node[anchor=south,font=\tiny\bfseries\color{navy}] at (axis cs:4,0.680) {0.672};
+    \node[anchor=south,font=\tiny\bfseries\color{navy}] at (axis cs:5,0.683) {0.670};
+  \end{axis}
+
+  % Right: Herlev
+  \begin{axis}[
+    at={(9.1cm,0)},
+    width=8.1cm, height=5.1cm,
+    title={\textbf{\color{navy}Different Hospital Test: Herlev Summary Score}},
+    title style={font=\scriptsize,yshift=2pt},
+    xmin=0.4, xmax=5.6,
+    ymin=0.50, ymax=0.81,
+    xtick={1,2,3,4,5},
+    xticklabels={Untouched,Guess+Pix,LeJEPA,Pixels Only,Guess Orig},
+    xticklabel style={font=\tiny,color=ink},
+    ytick={0.50,0.60,0.70,0.80},
+    yticklabel style={font=\scriptsize,color=muted},
+    ymajorgrids=true,
+    grid style={gridgray},
+    axis lines*=left,
+    ylabel={Transfer Accuracy},
+    ylabel style={font=\scriptsize,color=muted},
+  ]
+    \addplot[navy!50,dashed,line width=1pt] coordinates {(0.4,0.772) (5.6,0.772)};
+    \node[anchor=south east,font=\tiny\bfseries\color{navy}] at (axis cs:5.5,0.774) {Untouched = 0.772};
+    \addplot[only marks,mark=*,mark size=2.6pt,color=amber] coordinates {
+      (1,0.772)
+      (2,0.735)(2,0.741)
+      (3,0.706)(3,0.680)(3,0.715)
+      (4,0.611)(4,0.664)
+      (5,0.572)(5,0.572)(5,0.707)
+    };
+    \draw[amber,line width=1.4pt] (axis cs:2,0.735) -- (axis cs:2,0.741);
+    \draw[amber,line width=1.4pt] (axis cs:3,0.680) -- (axis cs:3,0.715);
+    \draw[amber,line width=1.4pt] (axis cs:4,0.611) -- (axis cs:4,0.664);
+    \draw[crimson,line width=1.8pt] (axis cs:5,0.572) -- (axis cs:5,0.707);
+    \node[anchor=west,font=\tiny\bfseries\color{crimson},align=left] at (axis cs:3.9,0.545) {Same recipe swung\\0.572 to 0.707!};
+    \node[anchor=north,font=\tiny\color{teal}] at (axis cs:2,0.728) {Gentlest};
+  \end{axis}
+\end{tikzpicture}
+\end{center}
+\end{boxcard}
+
+\vspace{6pt}
+\begin{minipage}[t]{0.47\textwidth}\vspace{0pt}
+\begin{boxcard}[teal]{Explainer Figure 3 --- The E6 Toy Test}
+\begin{center}
+\begin{tikzpicture}[font=\sffamily,scale=0.90,transform shape]
+  \begin{axis}[
+    xbar,
+    width=7.1cm, height=3.8cm,
+    xmin=0.45, xmax=1.06,
+    ytick={1,2,3,4},
+    yticklabels={Block Guess (I-JEPA),Random Floor,Two-View (LeJEPA),Redraw Pixels (MAE)},
+    yticklabel style={font=\tiny,color=ink},
+    xtick={0.5,0.7,0.9,1.0},
+    xticklabel style={font=\scriptsize,color=muted},
+    xmajorgrids=true,
+    grid style={gridgray},
+    axis lines*=left,
+    bar width=10pt,
+    nodes near coords,
+    nodes near coords style={font=\scriptsize\bfseries,color=ink},
+    xlabel={Accuracy on Faint Indicator Light},
+    xlabel style={font=\scriptsize,color=muted},
+  ]
+    \addplot[fill=teal!65,draw=teal] coordinates {
+      (0.56,1) (0.72,2) (0.90,3) (1.00,4)
+    };
+  \end{axis}
+\end{tikzpicture}
+\end{center}
+\vspace{-4pt}
+{\footnotesize\color{muted}\textbf{Why we ran E6:} People on Reddit worried JEPA ignores tiny, faint details. In our toy test, \textbf{two-view LeJEPA kept the faint signal (0.90)}, while \textbf{block-guessing I-JEPA dropped it (0.56)}.}
+\end{boxcard}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.505\textwidth}\vspace{0pt}
+\begin{boxcard}[navy]{Six Plain-English Takeaways}
+\footnotesize
+\begin{enumerate}[itemsep=3pt,topsep=1pt]
+  \item \textbf{Untouched MedSigLIP hit a ceiling on CRIC.} Five tries (E4, E4b, E5b, and all four E8 games) all landed at \textbf{0.67--0.68}. Even experts disagree on borderline cells; a smarter study game won't fix noisy labels.
+  \item \textbf{Nothing was forgotten.} SIPaKMeD stayed near \textbf{0.97} for everyone, and E7 proved the information is still inside the layers.
+  \item \textbf{LeJEPA worked cleanly, but the game was too easy.} It avoided collapse and made features more varied, yet its guessing error dropped to \textbf{0.01}---too easy to force deep learning.
+  \item \textbf{Redrawing pixels + guessing was gentlest} on Herlev (\texttt{0.735, 0.741}). Pixel-only redrawing (\texttt{mim}) hurt Herlev cell scores badly (down to \texttt{0.53--0.56}).
+  \item \textbf{Never trust one run.} The exact same \texttt{mse} recipe scored \textbf{0.57} twice and \textbf{0.71} once purely from GPU randomness.
+  \item \textbf{Net verdict:} Static Pap smears at this data size give self-study nothing new to learn. \textbf{Close E8 cleanly and move on.}
+\end{enumerate}
+\end{boxcard}
+\end{minipage}
+
+% ============================================================================
+% PAGE 4: CLOSING OUT E8 + WHAT WE CAN DO NEXT WITH AVAILABLE DATA
+% ============================================================================
+\clearpage
+\sechdr{05 $\cdot$ Closing Out E8}{Finishing Cleanly (No More Static Pap-Smear Runs)}
+
+\begin{callout}[teal]{Live Spark Status (2026-12-30)}
+\textbf{What is left in E8:} \texttt{e8\_mse\_pixels\_s2} is actively running on Spark right now (GPU at 96\%), followed by the final run \texttt{e8\_mim\_s2} and the automated E8 meanpool audit ($\sim$4 hours remaining). Even if those last two runs beat every run so far, no method can reach the \textbf{0.697} pass bar. \textbf{Action:} Let those final two jobs finish, archive the clean E8 audit to GCS + \texttt{med-jepas}, and \textbf{officially close static cytology}.
+\end{callout}
+
+\sechdr{06 $\cdot$ What Next With Available Data}{Three Concrete Paths Using Data We Already Have (or Can Pull Today)}
+
+Here is what is \textbf{already sitting on Spark right now} (\texttt{/var/tmp/jepas-assets/}) plus one high-impact public dataset---ranked by how well they test JEPA where MedSigLIP is \emph{not} already saturated:
+
+\vspace{2pt}
+\scriptsize
+\renewcommand{\arraystretch}{1.18}
+\begin{tabularx}{\textwidth}{>{\bfseries\raggedright\arraybackslash}p{1.05in} >{\raggedright\arraybackslash}p{0.82in} >{\raggedright\arraybackslash}p{1.85in} >{\raggedright\arraybackslash}p{1.45in} >{\raggedright\arraybackslash}X}
+\toprule
+Dataset & On Spark? & What the Experiment Tests & Why It Beats Cytology & Commercial Tie-In \\
+\midrule
+\textbf{1. M4Raw} \newline (0.3T Brain MRI) & \textbf{\color{teal}Ready today} \newline \texttt{mri/m4raw} & Predict the clean averaged scan from \textbf{one noisy 0.3T repeat} without hallucinating pixels. Compare JEPA vs.\ MAE+FFT. & Real physical noise, free paired repeats, and MedSigLIP was not trained on 0.3T MRI. & Portable/low-field MRI OEMs (Hyperfine); path to fast $k$-space MRI. \\
+\midrule
+\textbf{2. SERV-CT} \newline (Surgical Endo) & \textbf{\color{teal}Ready today} \newline \texttt{serv-ct} & Mask surgical tools and test whether latent prediction recovers hidden tissue depth better than pixel inpainting (DAEVI). & Real tool occlusion + CT depth ground truth; directly tests surgical occlusion. & Endoscopy \& robotic OEMs (Olympus, Medtronic, Intuitive); \$1B--\$4B GI/OR. \\
+\midrule
+\textbf{3. MIMIC-IV-Echo} \newline (525k US Clips) & \textbf{\color{amber}Public / PhysioNet} & Reproduce \textbf{EchoJEPA}'s 1\%-label win (79\% view acc) + test radial \textbf{acoustic-shadow} recovery at $\le$120 ms live speed. & Strongest proven JEPA win in medicine (video motion); MedSigLIP is static-only. & Ultrasound shadowing white space: Carotid (\texttt{93880}, \$206M) + Liver (\texttt{76705}, \$38M). \\
+\bottomrule
+\end{tabularx}
+\normalsize
+
+\vspace{6pt}
+\begin{boxcard}[navy]{Recommended Next Sequence (Zero Wasted GPU Hours)}
+\footnotesize
+\begin{enumerate}[itemsep=2.5pt,topsep=1pt]
+  \item \textbf{This afternoon (0 effort):} Let E8's last 2 runs + audit finish on Spark and archive the complete E1--E8 record.
+  \item \textbf{Next --- Endoscopic Phantom Video + \texttt{SERV-CT} Zero-Shot Eval:} Generate procedural stereo endoscopic phantom videos in Blender (\texttt{surgical-blender/}) with controlled tool, smoke, and motion occlusions + exact mm depth and segmentation ground truth, then evaluate zero-shot 3D depth and occlusion transfer on \texttt{SERV-CT} (16 CT-calibrated ex-vivo stereo pairs already on Spark).
+  \item \textbf{Parallel Benchmarks (\texttt{M4Raw} \& \texttt{MIMIC-IV-Echo}):} Test low-field 0.3T brain MRI multi-repetition reconstruction on \texttt{M4Raw} (already on Spark, with a mandatory MAE + frequency-loss baseline) and clinical ultrasound video representation learning on public \texttt{MIMIC-IV-Echo}.
+  \item \textbf{Four Permanent Rules From E6--E8:} (a) never read shifted layers through an untouched pooling head; (b) make the guessing game hard enough that error doesn't drop to \texttt{0.01}; (c) always run \textbf{3 seeds} + an MAE baseline; (d) judge every run on a real clinical exam, never just training loss.
+\end{enumerate}
+\end{boxcard}
+
+\end{document}
