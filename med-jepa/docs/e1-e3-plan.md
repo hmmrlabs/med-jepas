@@ -211,6 +211,26 @@ Primary readouts. B with dial B covered is an AND of A and the light, which a li
 - **Reconstruction keeps it** if `mae` beats both `lejepa` and `ijepa` on the faint light by more than 2 seed sd.
 - `random` is the floor: a learned arm below it on the light has discarded what random features carried.
 
+### E6 outcome (2026-12-29, 3 seeds)
+
+None of the three pre-registered results holds, and the toy is sound (`supervised` reaches 1.000 on covered B). With the faint light:
+
+| Arm | A, linear | light, linear | covered light, MLP | covered B, MLP |
+| :--- | ---: | ---: | ---: | ---: |
+| `lejepa` | 0.902 ± 0.008 | 0.902 ± 0.009 | 0.506 ± 0.003 | 0.489 ± 0.004 |
+| `lejepa_mask` | 0.793 ± 0.070 | 0.683 ± 0.010 | 0.675 ± 0.038 | 0.435 ± 0.097 |
+| `ijepa` | 0.819 ± 0.010 | 0.560 ± 0.003 | 0.517 ± 0.010 | 0.471 ± 0.009 |
+| `mae` | 0.995 ± 0.003 | 0.715 ± 0.026 | 0.516 ± 0.004 | 0.500 ± 0.002 |
+| `random` | 0.962 ± 0.006 | 0.720 ± 0.008 | 0.689 ± 0.015 | 0.528 ± 0.017 |
+
+- **The post's failure is not reproduced** under the rule. Two-view LeJEPA keeps the faint light (0.902 linear, above the random floor of 0.720). `ijepa` is the arm that drops it (0.560, below the floor), but its A accuracy (0.819) misses the rule's 0.9.
+- **Masking does not fix it.** `lejepa_mask` is below `lejepa` on covered B (0.435 against 0.489 faint, 0.459 against 0.895 bright). Invariance to grey rectangles also costs dial A (0.646 linear with the bright light, against 0.916).
+- **Reconstruction does not keep it better.** `mae` (0.715) beats `ijepa` on the faint light but not `lejepa`, and sits at the random floor.
+- Covered B fails for every self-supervised arm with the faint light because the light itself becomes unreadable once dial B is covered (covered light 0.51 to 0.52 for `lejepa`, `ijepa` and `mae`, against 0.90, 0.56 and 0.72 on full panels). Only `lejepa_mask`, which saw occluders in training, keeps it (0.675), near `random` (0.689). The grey disc is out of distribution for arms that never saw an occluder, and it wipes out a 15% contrast signal elsewhere in the panel. So the covered-B readout measures robustness to the occluder as much as what was encoded.
+- With the bright light, the untrained encoder already solves covered B (0.993 MLP). `mae` (0.996) and `lejepa` (0.895) keep that, while `ijepa` (0.492) and `lejepa_mask` (0.459) lose it, mostly through dial A.
+
+Reading: in this toy, discarding a faint task-relevant feature is a property of I-JEPA's block prediction with an EMA target, not of two-view LeJEPA, and occlusion-style masking makes things worse, not better. The toy is small and pixel-easy (random features are a strong floor), so this argues against the post's specific claim; it does not show that LeJEPA keeps every such feature in general.
+
 ### E8: four objectives on the E4b setup
 
 Same slides, windows, steps (3000), batch (32), 8 trained blocks, tower learning rate 1e-4 and gate as E4b, now with 3 pretraining seeds per arm (E4b had one):
