@@ -83,12 +83,15 @@ def main():
     p.add_argument("--height", type=int, default=576)
     p.add_argument("--samples", type=int, default=16)
     p.add_argument("--clips", type=int, default=3, help="Number of pilot clips (1..3)")
+    p.add_argument("--allow-cpu", action="store_true", help="Render on CPU if no GPU is found")
     args = p.parse_args()
 
     script_dir = Path(__file__).resolve().parent
     run_dir = Path(args.out_root) / args.run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     log_path = run_dir / "render.log"
+    kernel_cache = Path(args.out_root) / ".cycles-cache"
+    kernel_cache.mkdir(exist_ok=True)
     gcs_uri = f"gs://{args.bucket}/surgical-blender/{args.run_name}"
 
     clips = DEFAULT_CLIPS[: max(1, min(args.clips, len(DEFAULT_CLIPS)))]
@@ -126,7 +129,11 @@ def main():
                 clip_dir.mkdir(parents=True, exist_ok=True)
                 cmd = [
                     "docker", "run", "--rm",
+                    "--gpus", "all",
                     "-u", f"{os.getuid()}:{os.getgid()}",
+                    # Keep the compiled CUDA kernel between clips and runs.
+                    "-v", f"{kernel_cache}:/cache",
+                    "-e", "XDG_CACHE_HOME=/cache",
                     "-v", f"{script_dir}:/scripts:ro",
                     "-v", f"{clip_dir}:/out",
                     "surgical-blender:latest",
@@ -157,6 +164,9 @@ def main():
                     sys.stdout.flush()
                     log_fh.write(line)
                     log_fh.flush()
+                    if "Using Cycles multi-core CPU" in line and not args.allow_cpu:
+                        proc.kill()
+                        raise RuntimeError("Blender found no GPU (pass --allow-cpu to render anyway)")
                 rc = proc.wait()
                 if rc != 0:
                     raise RuntimeError(f"Blender failed on {c['name']} with rc={rc}")
@@ -208,17 +218,21 @@ def main():
                     log=f"{gcs_uri}/render.log",
                 )
             if rt_client is not None:
-                total_files = sum(1 for _ in run_dir.rglob("*") if _.is_file())
-                total_bytes = sum(f.stat().st_size for f in run_dir.rglob("*") if f.is_file())
-                rt_client.dataset(
-                    name=f"surgical-blender-{args.run_name}",
-                    uri=f"{gcs_uri}/",
-                    description=f"Procedural stereo endoscopic phantom video pilot ({len(clips)} clips x {args.frames} frames, RGB+Depth+Seg+Occlusion GT, SERV-CT compatible).",
-                    license="Proprietary / Internal",
-                    size_bytes=total_bytes,
-                    files=total_files,
-                    metadata={"spark_copy": str(run_dir), "domain": "biomedical, surgical, occlusion, video"},
-                )
+                # Job tokens may not register datasets; the render still counts.
+                try:
+                    total_files = sum(1 for _ in run_dir.rglob("*") if _.is_file())
+                    total_bytes = sum(f.stat().st_size for f in run_dir.rglob("*") if f.is_file())
+                    rt_client.dataset(
+                        name=f"surgical-blender-{args.run_name}",
+                        uri=f"{gcs_uri}/",
+                        description=f"Procedural stereo endoscopic phantom video pilot ({len(clips)} clips x {args.frames} frames, RGB+Depth+Seg+Occlusion GT, SERV-CT compatible).",
+                        license="Proprietary / Internal",
+                        size_bytes=total_bytes,
+                        files=total_files,
+                        metadata={"spark_copy": str(run_dir), "domain": "biomedical, surgical, occlusion, video"},
+                    )
+                except Exception as e:
+                    print(f"[runtrack] Warning: dataset not registered: {e}", flush=True)
             print(f"\n[DONE] {args.run_name} finished in {total_s}s and synced to {gcs_uri}", flush=True)
         except Exception as exc:
             log_fh.write(f"\n[ERROR] {exc}\n")
