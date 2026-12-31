@@ -50,6 +50,8 @@ def parse_args():
     p.add_argument("--samples", type=int, default=24)
     p.add_argument("--scope-angle", type=float, default=30.0, help="Endoscope angle in deg (0 or 30)")
     p.add_argument("--baseline-mm", type=float, default=5.0, help="Stereo baseline in mm")
+    p.add_argument("--tool-delay", type=float, default=0.0, help="Shift the tool's sweep, in clip lengths")
+    p.add_argument("--tool-offset-mm", type=float, default=0.0, help="Shift the tool's path sideways")
     p.add_argument("--smoke", type=float, default=0.45, help="Peak smoke density (0.0 = none)")
     p.add_argument("--tool-occlusion", action="store_true", default=True)
     p.add_argument("--no-tool", action="store_false", dest="tool_occlusion")
@@ -233,6 +235,15 @@ def make_smoke_material(name="SmokeMat", peak_density=0.45):
     return mat, mapping, mult_dens
 
 
+def tissue_height(x, y):
+    """Height of the tissue surface at (x, y): organic folds on a gentle bowl."""
+    return (
+        0.007 * math.sin(x * 38.0 + 0.4) * math.cos(y * 32.0)
+        + 0.004 * math.cos((x + y) * 55.0)
+        - 0.12 * (x * x + y * y)
+    )
+
+
 def build_scene(args):
     clear_scene()
     scene = bpy.context.scene
@@ -255,11 +266,7 @@ def build_scene(args):
     mesh = tissue.data
     for v in mesh.vertices:
         x, y = v.co.x, v.co.y
-        v.co.z = (
-            0.007 * math.sin(x * 38.0 + 0.4) * math.cos(y * 32.0)
-            + 0.004 * math.cos((x + y) * 55.0)
-            - 0.12 * (x * x + y * y)  # gentle bowl cavity
-        )
+        v.co.z = tissue_height(x, y)
     bpy.ops.object.shade_smooth()
     tissue.data.materials.append(make_tissue_material("TissueMat", seed=args.seed))
 
@@ -269,16 +276,16 @@ def build_scene(args):
     curve_data.bevel_depth = 0.0032  # 3.2 mm radius
     curve_data.bevel_resolution = 6
     spline = curve_data.splines.new("POLY")
-    pts = [
-        (-0.065, -0.020, 0.003),
-        (-0.030, -0.008, 0.005),
-        (0.002, 0.004, 0.006),
-        (0.032, 0.014, 0.004),
-        (0.065, 0.026, 0.001),
-    ]
-    spline.points.add(len(pts) - 1)
-    for i, (x, y, z) in enumerate(pts):
-        spline.points[i].co = (x, y, z, 1.0)
+    # The vessel lies on the surface, half sunk, following the folds.
+    ctrl = [(-0.065, -0.020), (-0.030, -0.008), (0.002, 0.004), (0.032, 0.014), (0.065, 0.026)]
+    xy = [
+        (x0 + (x1 - x0) * k / 16, y0 + (y1 - y0) * k / 16)
+        for (x0, y0), (x1, y1) in zip(ctrl, ctrl[1:])
+        for k in range(16)
+    ] + [ctrl[-1]]
+    spline.points.add(len(xy) - 1)
+    for i, (x, y) in enumerate(xy):
+        spline.points[i].co = (x, y, tissue_height(x, y) + 0.0018, 1.0)
     artery = bpy.data.objects.new("Artery", curve_data)
     bpy.context.collection.objects.link(artery)
     artery.pass_index = 1
@@ -299,12 +306,32 @@ def build_scene(args):
     lesion.data.materials.append(make_simple_mat("LesionMat", (0.78, 0.48, 0.22, 1.0), roughness=0.22, coat=0.4))
 
     # 4. Secondary anatomical landmark / titanium surgical clip (pass_index = 3)
-    landmark_loc = (0.018, -0.014, 0.006)
-    bpy.ops.mesh.primitive_cylinder_add(radius=0.0016, depth=0.011, location=landmark_loc, rotation=(0.1, 1.45, 0.6))
+    # Lay the clip along the slope and rest it on the highest point under it.
+    clip_x, clip_y, clip_r, clip_len, clip_yaw = 0.018, -0.014, 0.0016, 0.011, 0.6
+    ux, uy = math.cos(clip_yaw), math.sin(clip_yaw)
+    half = clip_len / 2
+    offsets = [half * k / 8 for k in range(-8, 9)]
+    slope = (
+        tissue_height(clip_x + half * ux, clip_y + half * uy)
+        - tissue_height(clip_x - half * ux, clip_y - half * uy)
+    ) / clip_len
+    clip_z = clip_r + max(
+        tissue_height(clip_x + d * ux - w * uy, clip_y + d * uy + w * ux) - slope * d
+        for d in offsets
+        for w in (-clip_r, 0.0, clip_r)
+    )
+    bpy.ops.mesh.primitive_cylinder_add(
+        radius=clip_r, depth=clip_len, location=(clip_x, clip_y, clip_z),
+        rotation=(0.0, math.pi / 2 - math.atan(slope), clip_yaw),
+    )
     landmark = bpy.context.active_object
     landmark.name = "SurgicalClip"
     landmark.pass_index = 3
     landmark.data.materials.append(make_simple_mat("ClipMat", (0.82, 0.84, 0.88, 1.0), roughness=0.18, metallic=0.92))
+
+    # Everything resting on the tissue breathes with it, so nothing sinks in and out.
+    for resting in (artery, lesion, landmark):
+        resting.parent = tissue
 
     # 5. Articulated laparoscopic instrument (shaft + grasper jaw, pass_index = 4)
     tool_pivot = bpy.data.objects.new("ToolPivot", None)
@@ -557,11 +584,11 @@ def main():
         # Subtle tissue breathing + artery pulsation
         objs["tissue"].location.z = 0.0018 * math.sin(u * 2.0 * math.pi)
         pulse = 1.0 + 0.08 * math.sin(u * 6.0 * math.pi)
-        objs["artery"].scale = (1.0, 1.0, pulse)
+        objs["artery"].data.bevel_depth = 0.0032 * pulse
 
         # Tool sweeps directly across lesion between u=0.25 and u=0.75 (creating dynamic occlusion)
-        tool_x = -0.042 + 0.084 * u
-        tool_y = -0.004 + 0.010 * math.sin(u * math.pi)
+        tool_x = 0.084 * (u - 0.5 - args.tool_delay)
+        tool_y = -0.004 + args.tool_offset_mm / 1000.0 + 0.010 * math.sin(u * math.pi)
         tool_z = 0.024 - 0.005 * math.sin(u * math.pi)
         objs["tool_pivot"].location = (tool_x, tool_y, tool_z)
         objs["tool_pivot"].rotation_euler = (0.15, -0.25 + 0.3 * u, -0.35 + 0.5 * u)
@@ -577,10 +604,18 @@ def main():
         # --- Pass 1: Left camera (with tool + smoke) + Depth + Seg ---
         set_occluders_visible(args.tool_occlusion, True)
         scene.camera = objs["cam_left"]
-        fo_depth.mute = False
-        fo_seg.mute = False
+        fo_depth.mute = True
+        fo_seg.mute = True
         scene.render.filepath = str(out_dir / "left_rgb" / f"{f:04d}.png")
         bpy.ops.render.render(write_still=True)
+
+        # Depth and object index with solid objects only, so smoke leaves no holes.
+        set_occluders_visible(args.tool_occlusion, False)
+        fo_depth.mute = False
+        fo_seg.mute = False
+        scene.cycles.samples = 1
+        bpy.ops.render.render(write_still=False)
+        scene.cycles.samples = args.samples
 
         # Extract depth & seg from EXR written by compositor
         depth_exr = out_dir / "tmp_exr" / f"depth_{f:04d}.exr"
@@ -602,6 +637,7 @@ def main():
         # --- Pass 2: Right camera (stereo pair) ---
         fo_depth.mute = True
         fo_seg.mute = True
+        set_occluders_visible(args.tool_occlusion, True)
         scene.camera = objs["cam_right"]
         scene.render.filepath = str(out_dir / "right_rgb" / f"{f:04d}.png")
         bpy.ops.render.render(write_still=True)

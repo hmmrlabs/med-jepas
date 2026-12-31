@@ -10,6 +10,7 @@ import argparse
 import datetime
 import json
 import os
+import random
 import subprocess
 import sys
 import time
@@ -30,6 +31,24 @@ DEFAULT_CLIPS = [
     {"name": "clip02_0deg_heavy_smoke", "scope_angle": 0, "smoke": 0.75, "seed": 202},
     {"name": "clip03_30deg_clean_tool", "scope_angle": 30, "smoke": 0.0, "seed": 303},
 ]
+
+
+def make_clips(n):
+    """The three pilot clips, then clips that vary smoke, scope angle and the tool's sweep."""
+    clips = list(DEFAULT_CLIPS[:n])
+    for i in range(len(clips), n):
+        rng = random.Random(1000 + i)
+        angle = rng.choice([0, 15, 30])
+        smoke = 0.0 if i % 4 == 0 else round(rng.uniform(0.3, 0.75), 2)
+        clips.append({
+            "name": f"clip{i + 1:02d}_{angle}deg_{'smoke' if smoke else 'clean'}",
+            "scope_angle": angle,
+            "smoke": smoke,
+            "seed": 1000 + i,
+            "tool_delay": round(rng.uniform(-0.2, 0.45), 2),
+            "tool_offset_mm": round(rng.uniform(-6.0, 6.0), 1),
+        })
+    return clips
 
 
 def gcs_sync(local_dir: Path, gcs_uri: str, log_fh):
@@ -82,7 +101,7 @@ def main():
     p.add_argument("--width", type=int, default=720)
     p.add_argument("--height", type=int, default=576)
     p.add_argument("--samples", type=int, default=16)
-    p.add_argument("--clips", type=int, default=3, help="Number of pilot clips (1..3)")
+    p.add_argument("--clips", type=int, default=3, help="Number of clips; beyond 3 they are generated")
     p.add_argument("--allow-cpu", action="store_true", help="Render on CPU if no GPU is found")
     args = p.parse_args()
 
@@ -94,7 +113,7 @@ def main():
     kernel_cache.mkdir(exist_ok=True)
     gcs_uri = f"gs://{args.bucket}/surgical-blender/{args.run_name}"
 
-    clips = DEFAULT_CLIPS[: max(1, min(args.clips, len(DEFAULT_CLIPS)))]
+    clips = make_clips(max(1, args.clips))
 
     rt_run = None
     rt_client = None
@@ -149,6 +168,8 @@ def main():
                     "--scope-angle", str(c["scope_angle"]),
                     "--smoke", str(c["smoke"]),
                     "--seed", str(c["seed"]),
+                    "--tool-delay", str(c.get("tool_delay", 0.0)),
+                    "--tool-offset-mm", str(c.get("tool_offset_mm", 0.0)),
                 ]
                 header = f"\n=== Clip {step}/{len(clips)}: {c['name']} ===\n"
                 sys.stdout.write(header)
