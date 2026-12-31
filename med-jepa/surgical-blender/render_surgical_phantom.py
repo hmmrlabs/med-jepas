@@ -52,6 +52,7 @@ def parse_args():
     p.add_argument("--baseline-mm", type=float, default=5.0, help="Stereo baseline in mm")
     p.add_argument("--tool-delay", type=float, default=0.0, help="Shift the tool's sweep, in clip lengths")
     p.add_argument("--tool-offset-mm", type=float, default=0.0, help="Shift the tool's path sideways")
+    p.add_argument("--tool-shift", type=float, default=0.0, help="Delay the tool's whole motion, in clip lengths")
     p.add_argument("--smoke", type=float, default=0.45, help="Peak smoke density (0.0 = none)")
     p.add_argument("--tool-occlusion", action="store_true", default=True)
     p.add_argument("--no-tool", action="store_false", dest="tool_occlusion")
@@ -587,11 +588,12 @@ def main():
         objs["artery"].data.bevel_depth = 0.0032 * pulse
 
         # Tool sweeps directly across lesion between u=0.25 and u=0.75 (creating dynamic occlusion)
-        tool_x = 0.084 * (u - 0.5 - args.tool_delay)
-        tool_y = -0.004 + args.tool_offset_mm / 1000.0 + 0.010 * math.sin(u * math.pi)
-        tool_z = 0.024 - 0.005 * math.sin(u * math.pi)
+        ut = u - args.tool_shift  # the tool's own clock: position and pose move together
+        tool_x = 0.084 * (ut - 0.5 - args.tool_delay)
+        tool_y = -0.004 + args.tool_offset_mm / 1000.0 + 0.010 * math.sin(ut * math.pi)
+        tool_z = 0.024 - 0.005 * math.sin(ut * math.pi)
         objs["tool_pivot"].location = (tool_x, tool_y, tool_z)
-        objs["tool_pivot"].rotation_euler = (0.15, -0.25 + 0.3 * u, -0.35 + 0.5 * u)
+        objs["tool_pivot"].rotation_euler = (0.15, -0.25 + 0.3 * ut, -0.35 + 0.5 * ut)
 
         # Smoke plume rises and peaks mid-clip (u=0.35..0.75)
         smoke_env = math.sin(math.pi * np.clip((u - 0.15) / 0.70, 0.0, 1.0)) ** 1.5

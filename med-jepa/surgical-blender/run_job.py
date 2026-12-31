@@ -33,6 +33,25 @@ DEFAULT_CLIPS = [
 ]
 
 
+def make_spread_clips(n, base):
+    """All-new clips whose tool motion is delayed by up to 0.6 of the clip."""
+    clips = []
+    for i in range(n):
+        rng = random.Random(base + i)
+        angle = rng.choice([0, 15, 30])
+        smoke = 0.0 if i % 4 == 0 else round(rng.uniform(0.3, 0.75), 2)
+        clips.append({
+            "name": f"clip{i + 1:03d}_{angle}deg_{'smoke' if smoke else 'clean'}",
+            "scope_angle": angle,
+            "smoke": smoke,
+            "seed": base + i,
+            "tool_delay": round(rng.uniform(-0.2, 0.45), 2),
+            "tool_offset_mm": round(rng.uniform(-6.0, 6.0), 1),
+            "tool_shift": round(rng.uniform(0.0, 0.6), 2),
+        })
+    return clips
+
+
 def make_clips(n):
     """The three pilot clips, then clips that vary smoke, scope angle and the tool's sweep."""
     clips = list(DEFAULT_CLIPS[:n])
@@ -102,6 +121,8 @@ def main():
     p.add_argument("--height", type=int, default=576)
     p.add_argument("--samples", type=int, default=16)
     p.add_argument("--clips", type=int, default=3, help="Number of clips; beyond 3 they are generated")
+    p.add_argument("--seed-base", type=int, default=0,
+                   help="If set, generate every clip from this seed and spread the tool's timing")
     p.add_argument("--allow-cpu", action="store_true", help="Render on CPU if no GPU is found")
     args = p.parse_args()
 
@@ -113,7 +134,8 @@ def main():
     kernel_cache.mkdir(exist_ok=True)
     gcs_uri = f"gs://{args.bucket}/surgical-blender/{args.run_name}"
 
-    clips = make_clips(max(1, args.clips))
+    clips = (make_spread_clips(args.clips, args.seed_base) if args.seed_base
+             else make_clips(max(1, args.clips)))
 
     rt_run = None
     rt_client = None
@@ -170,6 +192,7 @@ def main():
                     "--seed", str(c["seed"]),
                     "--tool-delay", str(c.get("tool_delay", 0.0)),
                     "--tool-offset-mm", str(c.get("tool_offset_mm", 0.0)),
+                    "--tool-shift", str(c.get("tool_shift", 0.0)),
                 ]
                 header = f"\n=== Clip {step}/{len(clips)}: {c['name']} ===\n"
                 sys.stdout.write(header)
