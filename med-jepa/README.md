@@ -264,22 +264,20 @@ Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e5-the-predictors-surprise-and-a
 
 Plan in [docs/e1-e3-plan.md](docs/e1-e3-plan.md#e6-to-e8-does-a-jepa-keep-what-the-task-needs-plan-2026-12-29). Visual retrospective across S0–E8 with real dataset/task examples in [docs/med-jepa-e1-e8-retrospective.pdf](docs/med-jepa-e1-e8-retrospective.pdf).
 
-Four objectives were trained across 3 pretraining seeds each on unlabelled cytology slides (last 8 MedSigLIP blocks unfrozen at `1e-4`, residual targets, 20–30% masked blocks): `mse` (E4b latent MSE), `self_sigreg` (LeJEPA-style self-targets with SIGReg), `mse_pixels` (latent MSE + pixel decoder), and `mim` (SimMIM-style pixel reconstruction). Pass bar on CRIC 6-class (`w512`, `box`): `>= 0.697` (frozen baseline `0.681`).
+All 12 runs (4 objectives × 3 pretraining seeds) and the official meanpool audit (`runs/e8_report.json`) are complete. Every arm failed both pre-registered gates (CRIC 6-class `box` pass bar `>= 0.697`; Herlev `meanpool` non-regression bar vs frozen `0.747 ± 0.031`):
 
-Completed seeds (11 of 12 gates finished; `mim` seed 2 and final meanpool audit in queue):
-
-| Objective | Seeds | CRIC 6-class (`box`, `w512`) | SIPaKMeD (`box`) | Herlev transfer (`box`) | Herlev transfer (`pooled`, frozen = `0.772`) |
+| Objective (3 seeds) | CRIC 6-class (`box`, best window) | Gain vs frozen (`0.681`) | Herlev transfer (`meanpool`) | Change vs frozen (`0.747`) | Gate |
 |---|---|---|---|---|---|
-| Frozen MedSigLIP | — | `0.681` | `0.974` | `0.611` | `0.772` |
-| `self_sigreg` | 3/3 | `0.681` (`0.681, 0.682, 0.680`) | `0.967` | `0.644` | `0.700` (`0.706, 0.680, 0.715`) |
-| `mim` | 2/3 | `0.677` (`0.678, 0.676`) | `0.971` | `0.545` | `0.638` (`0.611, 0.664`) |
-| `mse_pixels` | 3/3 | `0.674` (`0.679, 0.665, 0.679`) | `0.974` | `0.655` | `0.723` (`0.735, 0.741, 0.693`) |
-| `mse` (E4b recipe) | 3/3 | `0.670` (`0.658, 0.682, 0.671`) | `0.972` | `0.669` | `0.617` (`0.572, 0.572, 0.707`) |
+| Frozen MedSigLIP | `0.681 ± 0.016` (`w512`) | — | `0.747 ± 0.031` | — | baseline |
+| `self_sigreg` | `0.681 ± 0.001` (`w512`) | `+0.0004` | `0.695 ± 0.036` | `-0.052` | **fail** |
+| `mim` | `0.676 ± 0.001` (`w512`) | `-0.004` | `0.613 ± 0.045` | `-0.134` | **fail** |
+| `mse_pixels` | `0.674 ± 0.001` (`w256`) | `-0.006` | `0.697 ± 0.028` | `-0.050` | **fail** |
+| `mse` (E4b recipe) | `0.670 ± 0.010` (`w512`) | `-0.010` | `0.673 ± 0.012` | `-0.073` | **fail** |
 
-- **Main gate:** All four objectives land at `0.670–0.681` on CRIC 6-class — none approaches the `0.697` pass bar (`mim` seed 2 would need `~0.74` to pass). Self-supervised adaptation on static 2D slides adds no linear-probe gain over frozen MedSigLIP.
-- **No forgetting; pooling-head shift:** Combined with E7 (`R^2 = 0.91–0.94` bidirectional feature predictability), the drop on Herlev `pooled` comes from reading shifted patch tokens through the untouched MedSigLIP pooling head. `mse_pixels` is gentlest on Herlev `pooled` (`0.723`), whereas `mim` degrades Herlev `box` to `0.545`.
-- **Multi-seed necessity:** Re-running the E4b `mse` recipe across seeds produces a `0.135` swing on Herlev `pooled` (`0.572` twice vs `0.707` once).
+- **Main gate:** All four objectives land at `0.670–0.681` on CRIC 6-class (`pass: false`). Static 2D cytology self-supervision adds no linear-probe gain over frozen MedSigLIP.
+- **External transfer:** Even with plain `meanpool` (eliminating the untouched pooling-head effect), all four arms lose `-0.050` to `-0.134` on Herlev transfer; `mse_pixels` (`-0.050`) and `self_sigreg` (`-0.052`) are gentlest, while pixel-only `mim` degrades most (`-0.134`).
+- **Conclusion:** Static cytology E1–E8 is closed.
 
-## Next: procedural stereo endoscopic phantom video (SERV-CT target)
+## E9–E11 research programme: clinical video JEPA + Blender physical augmentation (2026-12-30)
 
-Because static 2D cytology hits a label-noise and representation ceiling, [surgical-blender/](surgical-blender/README.md) introduces a headless Blender stereo endoscopic phantom video generator with controlled dynamic occlusions (moving surgical instrument + volumetric cautery smoke) and exact physical ground truth (`left_rgb`, `right_rgb`, `clean_left_rgb`, 16-bit `mm × 256` `depth_left` matching SERV-CT `DepthL`, class segmentation masks, and per-frame target occlusion fractions). Render jobs run queued through `sparkie run` with live Runtrack logging and incremental GCS archival (`gs://gavel-mrf-dev-sparkie/surgical-blender/`), targeting zero-shot 3D depth and occlusion transfer on **SERV-CT** (16 CT-calibrated ex-vivo stereo pairs).
+Full pre-registered programme in [docs/e9-e11-video-occlusion-programme.md](docs/e9-e11-video-occlusion-programme.md), pairing the five Stanford AIMI echo/POCUS video datasets staged on Spark (`88.7 GB`: `aimi-echonet-dynamic`, `aimi-echonet-lvh`, `aimi-echonet-pediatric`, `aimi-echonet-tee-view`, `aimi-open-pocus`) with physically rendered Blender occlusions ([surgical-blender/](surgical-blender/README.md)) and zero-shot 3D evaluation on `SERV-CT`.
