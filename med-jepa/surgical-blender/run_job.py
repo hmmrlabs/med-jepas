@@ -97,7 +97,7 @@ def main():
     rt_client = None
     if runtrack is not None:
         try:
-            rt_client = runtrack.Client("http://127.0.0.1:8765")
+            rt_client = runtrack.Client(os.environ.get("RUNTRACK_URL", "http://127.0.0.1:8765"))
             rt_run = rt_client.start(
                 project="surgical-blender",
                 name=args.run_name,
