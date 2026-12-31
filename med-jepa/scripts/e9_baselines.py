@@ -394,7 +394,7 @@ def main():
 
     gcs_sync(out_dir, gcs_uri)
     if rt_run is not None:
-        rt_run.finish(status="completed", links={"gcs_results": gcs_uri})
+        rt_run.finish(status="completed")
     print(f"\n[DONE] E9 frozen baselines saved to {out_dir / 'summary.json'} and synced to {gcs_uri}", flush=True)
 
 

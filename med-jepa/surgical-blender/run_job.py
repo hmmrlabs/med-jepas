@@ -205,7 +205,6 @@ def main():
             if rt_run is not None:
                 rt_run.finish(
                     status="completed",
-                    links={"gcs_assets": gcs_uri, "gcs_log": f"{gcs_uri}/render.log"},
                     log=f"{gcs_uri}/render.log",
                 )
             if rt_client is not None:
