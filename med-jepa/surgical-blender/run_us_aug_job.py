@@ -63,7 +63,7 @@ def main():
     rt_client, rt_run = None, None
     if runtrack is not None:
         try:
-            rt_client = runtrack.Client("http://127.0.0.1:8765")
+            rt_client = runtrack.Client(os.environ.get("RUNTRACK_URL", "http://127.0.0.1:8765"))
             rt_run = rt_client.start(
                 project="surgical-blender",
                 name=f"blender_us_aug_{args.run_name}",
@@ -126,17 +126,21 @@ def main():
                     log=f"{gcs_uri}/render.log",
                 )
             if rt_client is not None:
-                total_files = sum(1 for f in out_dir.rglob("*") if f.is_file())
-                total_bytes = sum(f.stat().st_size for f in out_dir.rglob("*") if f.is_file())
-                rt_client.dataset(
-                    name=f"blender-us-aug-{args.run_name}",
-                    uri=f"{gcs_uri}/",
-                    description=f"Blender-rendered ultrasound acoustic shadow & dropout overlay bank ({args.num_seqs} x {args.frames}f, {args.size}x{args.size}).",
-                    license="Proprietary / Internal",
-                    size_bytes=total_bytes,
-                    files=total_files,
-                    metadata={"spark_copy": str(out_dir), "domain": "biomedical, ultrasound, occlusion"},
-                )
+                # Job tokens may not register datasets; the render still counts.
+                try:
+                    total_files = sum(1 for f in out_dir.rglob("*") if f.is_file())
+                    total_bytes = sum(f.stat().st_size for f in out_dir.rglob("*") if f.is_file())
+                    rt_client.dataset(
+                        name=f"blender-us-aug-{args.run_name}",
+                        uri=f"{gcs_uri}/",
+                        description=f"Blender-rendered ultrasound acoustic shadow & dropout overlay bank ({args.num_seqs} x {args.frames}f, {args.size}x{args.size}).",
+                        license="Proprietary / Internal",
+                        size_bytes=total_bytes,
+                        files=total_files,
+                        metadata={"spark_copy": str(out_dir), "domain": "biomedical, ultrasound, occlusion"},
+                    )
+                except Exception as e:
+                    print(f"[runtrack] Warning: dataset not registered: {e}", flush=True)
             print(f"[DONE] blender-us-aug {args.run_name} synced to {gcs_uri} in {time.time()-t0:.1f}s", flush=True)
         except Exception as exc:
             log_fh.write(f"\n[ERROR] {exc}\n")
