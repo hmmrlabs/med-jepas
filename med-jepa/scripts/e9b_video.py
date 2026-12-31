@@ -25,6 +25,7 @@ for the weights themselves.
 
 import argparse
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -113,10 +114,66 @@ def limit_loaders(n: int) -> None:
     e9.load_tee_view = tee_head
 
 
+def run_shuffled(out: Path, limit: int) -> None:
+    """E9c: EchoNet-Dynamic with each clip's 16 frames in random order, probes refit on them.
+
+    Both models get the same permutation for the same clip. Features are saved so the
+    ordered-clip probes of E9b can also be applied to them.
+    """
+    root = Path("/var/tmp/jepas-assets/stanford-aimi/echonet-dynamic/unpacked/EchoNet-Dynamic")
+    dyn = e9.load_echonet_dynamic(root)
+    run = None
+    if not limit and e9.runtrack is not None:
+        run = e9.runtrack.Client(os.environ["RUNTRACK_URL"]).start(
+            project="med-jepa",
+            name="e9c_shuffled_frames",
+            model="vjepa2-vitl-fpc64-256,echojepa-vitl-mimic",
+            config={"frames": 16, "shuffle_seed": 0, "control_run": "3af95851ab3d450b825ab80df66f7425"},
+            datasets=["aimi-echonet-dynamic"],
+        )
+    results = {}
+    for step, model_id in enumerate((VJEPA, ECHO), start=1):
+        key = model_id.split("/")[-1]
+        enc = VideoEncoder(model_id, "cuda")
+        ordered = enc.encode_clip
+        probe = e9.decode_clip_frames(dyn["TEST"][0][0], 16)
+        if np.allclose(ordered(probe), ordered(probe[::-1]), atol=1e-3):
+            raise RuntimeError(f"{key}: features ignore frame order")
+        rng = np.random.default_rng(0)
+        enc.encode_clip = lambda frames: ordered([frames[i] for i in rng.permutation(len(frames))])
+        x, y = {}, {}
+        for split, rows in dyn.items():
+            path = out / "cache" / f"{key}_dyn_{split.lower()}.npy"
+            x[split] = e9.extract_or_load_features(enc, [r[0] for r in rows], path, 16)
+            y[split] = np.array([r[1] for r in rows], dtype=np.float32)
+
+        def fit(idx):
+            r = e9.fit_eval_ridge(x["TRAIN"][idx], y["TRAIN"][idx], x["VAL"], y["VAL"], x["TEST"], y["TEST"])
+            return r["test_mae"]
+
+        n = len(y["TRAIN"])
+        res = {"dyn_100_mae": fit(np.arange(n))}
+        for name, frac in (("5pct", 0.05), ("1pct", 0.01)):
+            size = max(20, int(round(n * frac)))
+            res[f"dyn_{name}_mae"] = float(
+                np.mean([fit(np.random.default_rng(s).choice(n, size=size, replace=False)) for s in (0, 1, 2)])
+            )
+        results[key] = res
+        print(json.dumps({key: res}), flush=True)
+        (out / "summary.json").write_text(json.dumps(results, indent=2))
+        if run is not None:
+            run.log(step, metrics={f"{key}_{k}": v for k, v in res.items()})
+        del enc, ordered
+        torch.cuda.empty_cache()
+    if run is not None:
+        run.finish(status="completed")
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--output-dir", required=True)
     p.add_argument("--limit", type=int, default=0)
+    p.add_argument("--shuffle", action="store_true", help="E9c: shuffled frames, Dynamic only")
     args = p.parse_args()
 
     VideoEncoder.work = Path("/tmp/e9b")
@@ -127,6 +184,12 @@ def main() -> None:
         raise RuntimeError("no GPU")
     if args.limit:
         limit_loaders(args.limit)
+    if args.shuffle:
+        out = Path(args.output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        run_shuffled(out, args.limit)
+        return
+    if args.limit:
         e9.runtrack = None
     elif e9.runtrack is not None:
         client = e9.runtrack.Client
