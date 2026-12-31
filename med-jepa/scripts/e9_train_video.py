@@ -4,6 +4,7 @@
 # dependencies = [
 #   "av>=14.0.0",
 #   "numpy>=2.0.0",
+#   "openpyxl>=3.1.0",
 #   "pillow>=11.0.0",
 #   "scikit-learn>=1.6.0",
 #   "torch>=2.6.0",
@@ -163,15 +164,36 @@ def load_echonet_pediatric_a4c(root: Path):
     return rows
 
 
-def load_tee_view(root: Path):
-    paths, labels = [], []
+def load_tee_view(root: Path, min_per_class: int = 10):
+    """Load EchoNet-TEE-View clips and true `Standard Imaging Plane` labels from manifest.xlsx."""
+    import openpyxl
+    from collections import Counter
+
+    raw_items = []
     for sub in sorted(root.iterdir()):
-        if sub.is_dir() and sub.name.isdigit():
-            cls = int(sub.name)
-            for vp in sorted(sub.glob("*.avi")):
-                paths.append(vp)
-                labels.append(cls)
-    return paths, np.array(labels, dtype=np.int64)
+        mf = sub / "manifest.xlsx"
+        if not (sub.is_dir() and mf.exists()):
+            continue
+        avis = sorted(sub.glob("*.avi"))
+        wb = openpyxl.load_workbook(mf, read_only=True)
+        ws = wb.active
+        rows = list(ws.iter_rows(values_only=True))
+        wb.close()
+        if len(rows) < 2:
+            continue
+        header = [str(c).strip() if c is not None else "" for c in rows[0]]
+        col_idx = header.index("Standard Imaging Plane") if "Standard Imaging Plane" in header else 1
+        data_rows = rows[1:]
+        for vp, row in zip(avis, data_rows):
+            lbl = str(row[col_idx]).strip() if col_idx < len(row) and row[col_idx] is not None else ""
+            if lbl and lbl.lower() != "other":
+                raw_items.append((vp, lbl))
+    counts = Counter(lbl for _, lbl in raw_items)
+    keep = sorted(k for k, c in counts.items() if c >= min_per_class)
+    lbl2id = {k: i for i, k in enumerate(keep)}
+    paths = [vp for vp, lbl in raw_items if lbl in lbl2id]
+    labels = np.array([lbl2id[lbl] for _, lbl in raw_items if lbl in lbl2id], dtype=np.int64)
+    return paths, labels
 
 
 # ---------------------------------------------------------------------------
