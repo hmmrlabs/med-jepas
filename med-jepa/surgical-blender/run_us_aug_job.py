@@ -120,10 +120,11 @@ def main():
 
             gcs_sync(out_dir, gcs_uri, log_fh)
 
+            https_uri = f"https://storage.googleapis.com/{args.bucket}/blender-us-aug/{args.run_name}"
             if rt_run is not None:
                 rt_run.finish(
                     status="completed",
-                    links={"gcs_assets": gcs_uri, "gcs_log": f"{gcs_uri}/render.log"},
+                    links={"gcs_assets": https_uri, "gcs_log": f"{https_uri}/render.log"},
                     log=f"{gcs_uri}/render.log",
                 )
             if rt_client is not None:

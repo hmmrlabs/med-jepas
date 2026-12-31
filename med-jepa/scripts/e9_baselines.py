@@ -393,8 +393,9 @@ def main():
         torch.cuda.empty_cache()
 
     gcs_sync(out_dir, gcs_uri)
+    https_uri = f"https://storage.googleapis.com/{args.bucket}/med-jepa/runs/{out_dir.name}"
     if rt_run is not None:
-        rt_run.finish(status="completed", links={"gcs_results": gcs_uri})
+        rt_run.finish(status="completed", links={"gcs_results": https_uri})
     print(f"\n[DONE] E9 frozen baselines saved to {out_dir / 'summary.json'} and synced to {gcs_uri}", flush=True)
 
 
