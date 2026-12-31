@@ -230,6 +230,7 @@ class SpatioTemporalVideoEncoder(nn.Module):
             dropout=0.0, activation="gelu", batch_first=True, norm_first=True,
         )
         self.temporal_enc = nn.TransformerEncoder(enc_layer, num_layers=2)
+        self.temporal_scale = nn.Parameter(torch.tensor(0.1))
         self.out_norm = nn.LayerNorm(self.dim)
 
     def forward_tokens(self, pixel_values: torch.Tensor) -> torch.Tensor:
@@ -250,7 +251,8 @@ class SpatioTemporalVideoEncoder(nn.Module):
         tokens = tokens + self.time_pos[:, :T]
         G2 = self.grid_size * self.grid_size
         t_in = tokens.permute(0, 2, 1, 3).reshape(B * G2, T, self.dim)
-        t_out = self.temporal_enc(t_in).reshape(B, G2, T, self.dim).permute(0, 2, 1, 3)
+        t_out = t_in + self.temporal_scale * self.temporal_enc(t_in)
+        t_out = t_out.reshape(B, G2, T, self.dim).permute(0, 2, 1, 3)
         return self.out_norm(t_out)
 
     @torch.no_grad()
