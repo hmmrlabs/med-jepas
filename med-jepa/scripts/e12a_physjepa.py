@@ -3,10 +3,13 @@
 # requires-python = ">=3.12"
 # dependencies = [
 #   "av>=14.0.0",
+#   "einops",
+#   "gdown",
 #   "numpy>=2.0.0",
 #   "openpyxl>=3.1.0",
 #   "pillow>=11.0.0",
 #   "scikit-learn>=1.6.0",
+#   "timm",
 #   "torch>=2.6.0",
 #   "torchvision>=0.21.0",
 #   "transformers>=4.52.0",
@@ -33,6 +36,7 @@ all four empirical weaknesses measured across E6-E10:
 import argparse
 import copy
 import csv
+import hashlib
 import json
 import os
 import subprocess
@@ -178,7 +182,67 @@ def load_tee_view(root: Path, min_per_class: int = 10):
 # ---------------------------------------------------------------------------
 
 
+ECHO = "bowang-lab/echojepa-vitl-mimic"
+ECHO_CODE = "77208e1a8521c0e82f79579eebe4b22f46c5ccbd"
+ECHO_FILE_ID = "1T_ubAMpDMEByH7V6TJu9iT5Yf9IxlDBB"
+ECHO_SHA256 = "c1f43dfb2bac17a8fa15aabee2558e936e3f7e631c33ed369c15f90688adc3e0"
+
+
+def load_echojepa(work: Path):
+    import gdown
+
+    work.mkdir(parents=True, exist_ok=True)
+    repo, ck = work / "EchoJEPA", work / "echojepa-vitl.pt"
+    if not repo.exists():
+        subprocess.run(["git", "clone", "-q", "https://github.com/bowang-lab/EchoJEPA", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", ECHO_CODE], check=True)
+    if not ck.exists():
+        gdown.download(id=ECHO_FILE_ID, output=str(ck), quiet=True)
+    with open(ck, "rb") as fh:
+        digest = hashlib.file_digest(fh, "sha256").hexdigest()
+    if digest != ECHO_SHA256:
+        raise RuntimeError(f"EchoJEPA checkpoint sha256 mismatch: {digest}")
+    sys.path.append(str(repo))
+    from src.models import vision_transformer as vit
+
+    state = torch.load(ck, map_location="cpu", weights_only=True, mmap=True)["target_encoder"]
+    state = {k.replace("module.", "").replace("backbone.", ""): v for k, v in state.items()}
+    model = vit.vit_large(
+        img_size=224, num_frames=16, patch_size=16, tubelet_size=2, uniform_power=True, use_rope=True
+    )
+    model.load_state_dict(state, strict=True)
+    return model
+
+
+def load_encoder(model_id: str, device: str):
+    if model_id == ECHO:
+        model = load_echojepa(Path.home() / ".cache" / "echojepa").to(device)
+        mean = torch.tensor([0.485, 0.456, 0.406], device=device)[None, :, None, None]
+        std = torch.tensor([0.229, 0.224, 0.225], device=device)[None, :, None, None]
+
+        def prep(clips):
+            out = []
+            for clip in clips:
+                v = torch.from_numpy(clip).permute(0, 3, 1, 2).to(device).float() / 255.0
+                v = F.interpolate(v, size=(224, 224), mode="bilinear", antialias=True)
+                out.append(((v - mean) / std).permute(1, 0, 2, 3))
+            return torch.stack(out)
+
+        return model, prep
+
+    processor = AutoVideoProcessor.from_pretrained(model_id)
+    model = AutoModel.from_pretrained(model_id, dtype=torch.bfloat16).to(device)
+
+    def prep(clips):
+        px = processor(clips, return_tensors="pt")["pixel_values_videos"]
+        return px.to(device, dtype=torch.bfloat16)
+
+    return model, prep
+
+
 def get_encoder_layers(model):
+    if hasattr(model, "blocks"):
+        return model.blocks
     for path in (("encoder", "layer"), ("encoder", "layers"), ("vision_model", "encoder", "layers")):
         cur = model
         ok = True
@@ -194,6 +258,9 @@ def get_encoder_layers(model):
 
 
 def forward_video_tokens(model, pixel_values_videos: torch.Tensor) -> torch.Tensor:
+    if hasattr(model, "blocks"):
+        with torch.autocast(pixel_values_videos.device.type, dtype=torch.bfloat16):
+            return model(pixel_values_videos)
     if hasattr(model, "get_vision_features"):
         out = model.get_vision_features(pixel_values_videos=pixel_values_videos)
         return out.last_hidden_state if hasattr(out, "last_hidden_state") else out
@@ -358,8 +425,7 @@ def main():
     aug_bank = load_us_aug_bank(Path(args.us_aug_dir))
     assert aug_bank, f"No Blender US overlays found in {args.us_aug_dir}"
 
-    processor = AutoVideoProcessor.from_pretrained(args.model_id)
-    backbone = AutoModel.from_pretrained(args.model_id, dtype=torch.bfloat16).to(device)
+    backbone, prep_batch = load_encoder(args.model_id, device)
     teacher = copy.deepcopy(backbone).eval()
     for pt in teacher.parameters():
         pt.requires_grad = False
@@ -370,7 +436,7 @@ def main():
         for ps in blk.parameters():
             ps.requires_grad = True
 
-    dim = backbone.config.hidden_size
+    dim = getattr(backbone, "embed_dim", None) or backbone.config.hidden_size
     model = PhysJEPAWrapper(backbone, dim=dim, app_dim=256).to(device)
 
     backbone_params = [ps for ps in model.backbone.parameters() if ps.requires_grad]
@@ -401,9 +467,6 @@ def main():
     train_paths = [x[0] for x in dyn["TRAIN"]]
     t0 = time.time()
     history = []
-
-    def prep_batch(clips_list):
-        return processor(clips_list, return_tensors="pt")["pixel_values_videos"].to(device, dtype=torch.bfloat16)
 
     model.train()
     for step in range(1, args.steps + 1):
