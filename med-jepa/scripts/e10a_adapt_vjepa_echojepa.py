@@ -3,11 +3,15 @@
 # requires-python = ">=3.12"
 # dependencies = [
 #   "av>=14.0.0",
+#   "einops",
+#   "gdown",
 #   "numpy>=2.0.0",
 #   "openpyxl>=3.1.0",
 #   "pillow>=11.0.0",
 #   "scikit-learn>=1.6.0",
+#   "timm",
 #   "torch>=2.6.0",
+#   "torchvision>=0.21.0",
 #   "transformers>=4.52.0",
 # ]
 # ///
@@ -38,6 +42,7 @@ Evaluates strictly with `meanpool` (no untouched pooling head) on:
 import argparse
 import copy
 import csv
+import hashlib
 import json
 import math
 import os
@@ -206,7 +211,69 @@ def effective_rank_fp32(z: torch.Tensor) -> float:
     return float((-(p * p.clamp_min(1e-12).log()).sum()).exp().item())
 
 
+# EchoJEPA-L is not on Hugging Face: the authors' code and checkpoint, pinned as in E9b.
+ECHO = "bowang-lab/echojepa-vitl-mimic"
+ECHO_CODE = "77208e1a8521c0e82f79579eebe4b22f46c5ccbd"
+ECHO_FILE_ID = "1T_ubAMpDMEByH7V6TJu9iT5Yf9IxlDBB"  # vitl-vmix22m-pt220-c55.pt
+ECHO_SHA256 = "c1f43dfb2bac17a8fa15aabee2558e936e3f7e631c33ed369c15f90688adc3e0"
+
+
+def load_echojepa(work: Path):
+    import gdown
+
+    work.mkdir(parents=True, exist_ok=True)
+    repo, ck = work / "EchoJEPA", work / "echojepa-vitl.pt"
+    if not repo.exists():
+        subprocess.run(["git", "clone", "-q", "https://github.com/bowang-lab/EchoJEPA", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "checkout", "-q", ECHO_CODE], check=True)
+    if not ck.exists():
+        gdown.download(id=ECHO_FILE_ID, output=str(ck), quiet=True)
+    with open(ck, "rb") as fh:
+        digest = hashlib.file_digest(fh, "sha256").hexdigest()
+    if digest != ECHO_SHA256:
+        raise RuntimeError(f"EchoJEPA checkpoint sha256 mismatch: {digest}")
+    sys.path.append(str(repo))
+    from src.models import vision_transformer as vit
+
+    state = torch.load(ck, map_location="cpu", weights_only=True, mmap=True)["target_encoder"]
+    state = {k.replace("module.", "").replace("backbone.", ""): v for k, v in state.items()}
+    model = vit.vit_large(
+        img_size=224, num_frames=16, patch_size=16, tubelet_size=2, uniform_power=True, use_rope=True
+    )
+    model.load_state_dict(state, strict=True)
+    return model
+
+
+def load_encoder(model_id: str, device: str):
+    """Return (model, prep); prep turns (T, H, W, 3) uint8 clips into the model's input."""
+    if model_id == ECHO:
+        model = load_echojepa(Path.home() / ".cache" / "echojepa").to(device)
+        mean = torch.tensor([0.485, 0.456, 0.406], device=device)[None, :, None, None]
+        std = torch.tensor([0.229, 0.224, 0.225], device=device)[None, :, None, None]
+
+        def prep(clips):
+            out = []
+            for clip in clips:
+                v = torch.from_numpy(clip).permute(0, 3, 1, 2).to(device).float() / 255.0
+                v = F.interpolate(v, size=(224, 224), mode="bilinear", antialias=True)
+                out.append(((v - mean) / std).permute(1, 0, 2, 3))
+            return torch.stack(out)  # B, C, T, H, W
+
+        return model, prep
+
+    processor = AutoVideoProcessor.from_pretrained(model_id)
+    model = AutoModel.from_pretrained(model_id, dtype=torch.bfloat16).to(device)
+
+    def prep(clips):
+        px = processor(clips, return_tensors="pt")["pixel_values_videos"]
+        return px.to(device, dtype=torch.bfloat16)
+
+    return model, prep
+
+
 def get_encoder_layers(model):
+    if hasattr(model, "blocks"):  # EchoJEPA
+        return model.blocks
     for path in (
         ("encoder", "layer"),
         ("encoder", "layers"),
@@ -226,6 +293,9 @@ def get_encoder_layers(model):
 
 
 def forward_video_tokens(model, pixel_values_videos: torch.Tensor) -> torch.Tensor:
+    if hasattr(model, "blocks"):  # EchoJEPA: float32 weights, bfloat16 autocast as in E9b
+        with torch.autocast(pixel_values_videos.device.type, dtype=torch.bfloat16):
+            return model(pixel_values_videos)
     if hasattr(model, "get_vision_features"):
         out = model.get_vision_features(pixel_values_videos=pixel_values_videos)
         if hasattr(out, "last_hidden_state"):
@@ -261,6 +331,9 @@ def gcs_sync(local_dir: Path, gcs_uri: str):
         "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
         str(Path.home() / ".local" / "state" / "sparkie-bot" / "gcp" / "token"),
     )
+    if not Path(gcloud).exists():  # Sparkie job containers have no GCS login
+        print("[gcs] no gcloud here; not uploaded", flush=True)
+        return False
     env = os.environ.copy()
     env["CLOUDSDK_AUTH_ACCESS_TOKEN_FILE"] = token_file
     env["CLOUDSDK_CORE_DISABLE_PROMPTS"] = "1"
@@ -270,6 +343,7 @@ def gcs_sync(local_dir: Path, gcs_uri: str):
         print(f"[gcs] WARNING rsync failed: {res.stderr.strip()}", flush=True)
     else:
         print(f"[gcs] Synced {local_dir} -> {gcs_uri}", flush=True)
+    return res.returncode == 0
 
 
 def main():
@@ -306,8 +380,7 @@ def main():
     aug_bank = load_us_aug_bank(Path(args.us_aug_dir))
     assert aug_bank, f"No Blender US overlays found in {args.us_aug_dir}"
 
-    processor = AutoVideoProcessor.from_pretrained(args.model_id)
-    student = AutoModel.from_pretrained(args.model_id, dtype=torch.bfloat16).to(device)
+    student, prep_batch = load_encoder(args.model_id, device)
     teacher = copy.deepcopy(student).eval()
     for pt in teacher.parameters():
         pt.requires_grad = False
@@ -328,7 +401,7 @@ def main():
     rt_run = None
     if runtrack is not None:
         try:
-            rt_client = runtrack.Client("http://127.0.0.1:8765")
+            rt_client = runtrack.Client(os.environ.get("RUNTRACK_URL", "http://127.0.0.1:8765"))
             rt_run = rt_client.start(
                 project="med-jepa",
                 name=out_dir.name,
@@ -343,11 +416,6 @@ def main():
     train_paths = [x[0] for x in dyn["TRAIN"]]
     t0 = time.time()
     history = []
-
-    def prep_batch(clips_list):
-        # clips_list: list of (T, H, W, 3) uint8 arrays
-        inp = processor(clips_list, return_tensors="pt")
-        return inp["pixel_values_videos"].to(device, dtype=torch.bfloat16)
 
     student.train()
     for step in range(1, args.steps + 1):
@@ -482,7 +550,7 @@ def main():
     }
     print(json.dumps(eval_summary, indent=2), flush=True)
     (out_dir / "results.json").write_text(json.dumps({"args": vars(args), "history": history, "eval": eval_summary}, indent=2))
-    gcs_sync(out_dir, gcs_uri)
+    synced = gcs_sync(out_dir, gcs_uri)
 
     if rt_run is not None:
         rt_run.log(
@@ -497,7 +565,7 @@ def main():
                 "tee_bacc": eval_summary["echonet_tee_view_5fold"]["balanced_acc_mean"],
             },
         )
-        rt_run.finish(status="completed", links={"gcs_results": https_uri})
+        rt_run.finish(status="completed", links={"gcs_results": https_uri} if synced else {})
     print(f"[DONE] E10a finished -> {out_dir / 'results.json'}", flush=True)
 
 
