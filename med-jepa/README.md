@@ -281,3 +281,32 @@ All 12 runs (4 objectives × 3 pretraining seeds) and the official meanpool audi
 ## E9–E11 research programme: clinical video JEPA + Blender physical augmentation (2026-12-30)
 
 Full pre-registered programme in [docs/e9-e11-video-occlusion-programme.md](docs/e9-e11-video-occlusion-programme.md), pairing the five Stanford AIMI echo/POCUS video datasets staged on Spark (`88.7 GB`: `aimi-echonet-dynamic`, `aimi-echonet-lvh`, `aimi-echonet-pediatric`, `aimi-echonet-tee-view`, `aimi-open-pocus`) with physically rendered Blender occlusions ([surgical-blender/](surgical-blender/README.md)) and zero-shot 3D evaluation on `SERV-CT`.
+
+## E9–E13 results: clinical video JEPA, Blender occlusion adaptation, and Layer-0 shadow-drop (2027-01-01)
+
+Full programme in [docs/e9-e11-video-occlusion-programme.md](docs/e9-e11-video-occlusion-programme.md) and architecture RFC in [docs/e12-novel-phantom-jepa-arch.md](docs/e12-novel-phantom-jepa-arch.md).
+
+### E9: frozen & adapted clinical video baselines (`EchoNet-Dynamic`, `Pediatric`, `TEE-View`)
+- Frame-averaged frozen encoders lag true video JEPAs by `>2.0` LVEF MAE: `MedSigLIP-448` (`7.31`), `DINOv2-base` (`7.57`) vs frozen `V-JEPA 2 ViT-L` (`5.82`), `V-JEPA 2 ViT-g` (`5.67` time readout), and `EchoJEPA-ViT-L` (`5.29` meanpool / `5.17` 8-step time readout). Shuffling frames (`e9c`) costs `EchoJEPA` `+0.61` MAE, confirming temporal motion drives the gain.
+- On `DINOv2-base` + residual temporal blocks (`scripts/e9_train_video.py`), `video_lejepa` (`7.17` MAE, `R²=0.418`, `rank=5.81`) beats both frozen `DINOv2` (`7.57`) and `video_mae` (`7.72`, `rank=2.01` collapsed).
+- **Occlusion brittleness finding:** Under Blender acoustic shadow cones (`blender-us-aug/v1`), frozen `EchoJEPA-ViT-L` degrades `+1.73` to `+2.00` MAE (`5.29 -> 7.29` on strictly held-out shadows `seq_0160..0199`), losing to general-video `V-JEPA 2` (`6.65` / `6.39` time readout).
+
+### E10a: Blender acoustic shadow adaptation — 3-seed pass on strictly held-out shadows (`seq_0160..0199`)
+Adapting the last 4 blocks of `EchoJEPA-ViT-L` with paired `(Blender-shadowed -> clean teacher latent)` + clean anchor (`0.5`) + SIGReg (`0.05`) (`scripts/e10a_adapt_vjepa_echojepa.py`, audited strictly on unseen shadow geometries `seq_0160..0199` in `scripts/e10a_heldout_audit.py`):
+
+| Model (`EchoJEPA-ViT-L`, 3 seeds) | `meanpool` Clean MAE | `meanpool` Held-Out Shadow MAE ($R^2$) | `time8` Clean MAE | `time8` Held-Out Shadow MAE ($R^2$) |
+|---|---|---|---|---|
+| Frozen `EchoJEPA-ViT-L` | `5.288` | `7.286` (`0.429`) | `5.168` | `6.923` (`0.494`) |
+| `EchoJEPA + Cutout` (control) | `5.318 ± 0.047` | `6.892 ± 0.014` (`0.486`) | `5.146 ± 0.005` | `6.814 ± 0.029` (`0.517`) |
+| **`EchoJEPA + Blender US Shadow`** | `5.319 ± 0.050` | **`6.608 ± 0.037`** (`0.529`) | **`5.141 ± 0.005`** | **`6.416 ± 0.049`** (`0.571`) |
+
+- **Pass:** On `time8` with strictly held-out shadows, Blender adaptation beats frozen `EchoJEPA` by `-0.507` MAE (`+0.077 R²`) and beats the random `Cutout` control by `-0.398` MAE (`>8×` seed spread, `+0.054 R²`), while slightly improving clean LVEF (`5.141` vs `5.168`) and held-out `EchoNet-Pediatric` (`5.495` vs `5.511`).
+- Blender adaptation also improved `V-JEPA 2 ViT-L` across all metrics (`5.82 -> 5.79` clean, `6.65 -> 6.52` occluded, `62.4%` 8-class `TEE-View`).
+
+### E10b: synthetic stereo endoscopy (`sb_v3`) -> zero-shot `SERV-CT`
+- Dense depth + occlusion head trained strictly on 200 procedural Blender surgical clips (`surgical-blender/sb_v3`) transfers zero-shot to all 16 CT-calibrated ex-vivo `SERV-CT` pairs at `19.18 mm` MAE (`AbsRel=0.239`, `delta<1.25=53.1%`, occlusion `AUROC=0.646`) on frozen `DINOv2-base` vs `25.31 mm` on frozen `MedSigLIP-448`. Unanchored synthetic-only encoder adaptation without SIGReg collapsed (`80.48 mm`).
+
+### E12a–E12c (`PhysJEPA` factorization) & E13 (`Layer-0 Shadow-Drop + Native Predictor`)
+- **E12a/b/c (late-layer factorization & GRL):** Adding auxiliary `z_hard`/`z_noise` heads and gradient-reversal shadow discriminators at Layer 20–24 did not beat simpler `E10a` (`6.57–6.60` occluded meanpool on `EchoJEPA` vs `6.42` for `E10a`), and linear shadow detection remained `0.994–0.998` AUROC because 20 frozen early layers already mixed shadowed patches into global attention.
+- **E13 (Layer-0 Shadow-Drop + Native 12-Layer EchoJEPA Predictor, zero fine-tuning):** Training a 0.2M-param Layer-0 `ShadowNet` strictly on train shadows (`0..159`) and dropping shadowed tubelets *before* Block 0 so `EchoJEPA`'s native `ctx_enc` + 12-layer `predictor` inpaint the missing heart tokens improved held-out shadow `meanpool` MAE from `7.286` (frozen) and `7.535` (drop-only, no predictor) to `7.105` (`ShadowNet`) and `6.803` (`oracle` mask, `-0.483` MAE zero-shot).
+- **E13b diagnostic:** Feeding `target_encoder` (or `E10a` fine-tuned from `target_encoder`) directly into the frozen `predictor` broke inpainting (`9.02–9.97` MAE) because the pretrained `predictor` is paired specifically with `ctx_enc` (`encoder`), confirming that combining `E10a` with `E13` requires co-adapting `predictor` alongside the student encoder.
