@@ -619,7 +619,7 @@ def main():
             mv, tv = tokens_to_mean_and_time(zs)
             m_list.append(mv)
             t_list.append(tv)
-            h_list.append(ph.mean(dim=1).cpu().numpy())
+            h_list.append(ph.float().mean(dim=1).cpu().numpy())
         return np.concatenate(m_list, axis=0), np.concatenate(t_list, axis=0), np.concatenate(h_list, axis=0)
 
     Xm_tr, Xt_tr, _ = encode_all([x[0] for x in dyn["TRAIN"]])
