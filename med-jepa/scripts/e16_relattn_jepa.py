@@ -402,6 +402,7 @@ def main():
     @torch.no_grad()
     def eval_model_all(mod, label_prefix: str):
         mod.eval()
+        @torch.no_grad()  # also called after eval_model_all returns (Pediatric, TEE)
         def enc_clean(paths, bs=12):
             ms, ts = [], []
             for i in range(0, len(paths), bs):
