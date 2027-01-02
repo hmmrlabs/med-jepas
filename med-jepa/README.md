@@ -316,3 +316,19 @@ Co-adapting the last 4 blocks of `ctx_enc` + last 4 blocks/proj of `predictor` u
 - **New best clean, low-label, and cross-population transfer on Spark:** `EchoNet-Dynamic` 100% `time8` = **`5.091` MAE** (`R²=0.699`, first model below `5.10`; vs frozen `5.168`, `E10a` `5.141`), `meanpool` = **`5.264`**, 5%-label = **`6.069 ± 0.029`**, 1%-label = **`7.364 ± 0.130`**, and held-out **`EchoNet-Pediatric` A4C = `5.396`** (`R²=0.567`, first model below `5.40`; vs frozen `5.511`).
 - **Regressed on held-out shadows (`7.353` no-drop / `7.864` oracle-drop `time8` vs `E10a` `6.416`):** Because `ctx_enc` only saw masked (shadow-dropped) inputs during training, it never learned tolerance to unmasked shadows, and `predictor`'s lower effective rank (`24.7` vs `E10a` `91.3`) hurt linear ridge readout when replacing 45% of tokens.
 - **Series takeaway (E9–E14):** **E10a** (direct Blender acoustic-shadow consistency adaptation on full clips, 3 seeds) remains the clear winner for **occlusion robustness** (`6.416 ± 0.049` held-out shadowed `time8`, beating `Cutout` by `-0.398` MAE), while **E14** (masked `ctx_enc` + `predictor` co-adaptation) is the strongest recipe for **clean accuracy, 1%/5% label efficiency, and Pediatric transfer** (`5.091` / `5.396`).
+
+### E15 (Dual-Path `E10a+E14`) & E16 (`RelAttn-JEPA`: Layer 1–24 Physics-Reliability Attention Bias)
+Evaluated strictly on held-out test shadows (`seq_0160..0199`) and `EchoNet-Dynamic TEST`:
+
+| Model / Method | Clean `time8` MAE ($R^2$) | **Held-Out Shadow `time8` MAE ($R^2$)** | Held-Out Shadow `meanpool` MAE | Ped A4C MAE |
+|---|---|---|---|---|
+| Frozen `EchoJEPA-ViT-L` (`target_encoder`) | `5.168` (`0.692`) | `6.923` (`0.494`) | `7.286` | `5.511` |
+| `E10a: EchoJEPA + Cutout` (3 seeds, 50M fine-tuned) | `5.146 ± 0.005` | `6.814 ± 0.029` (`0.517`) | `6.892 ± 0.014` | `5.417` |
+| **`E16a: Zero-Shot RelAttn` (100% frozen EchoJEPA, 0 backbone weights changed!)** | `5.228` (`0.690`) | **`6.549` (`0.541`)** *(**`-0.374` zero-shot!**)* | **`6.895`** (`0.478`) | — |
+| `E16b: Fine-tuned RelAttn` (24 $\gamma_\ell$ + last 4 blocks) | `5.195` (`0.692`) | `6.927` (`0.507`) / `6.677` oracle | `7.586` | — |
+| `E15: Dual-Path E10a+E14` (`ctx_enc` + `predictor`) | **`5.123` (`0.696`)** | `7.126` (`0.485`) | `7.333` | `5.471` |
+| **`E10a: EchoJEPA + Blender`** (3 seeds, `target_encoder`) | `5.141 ± 0.005` | **`6.416 ± 0.049` (`0.571`)** | **`6.608 ± 0.037`** | `5.495` |
+
+- **Novel architectural win (`E16a: Zero-Shot RelAttn`):** Injecting a continuous per-tubelet acoustic reliability bias $\log(r_j + \epsilon)$ (predicted by a 0.2M-param Layer-0 `RelNet` trained only on `seq_0000..0159`) directly into `RoPEAttention`'s SDPA across all 24 layers cut frozen `EchoJEPA`'s held-out shadow error by **`-0.374` MAE (`+0.047 R²`, `6.923 -> 6.549` `time8`) with ZERO backbone fine-tuning** — beating 50M-param fine-tuned `Cutout` (`6.814`) by `-0.265` MAE.
+- **Layer-depth confirmation:** During `E16b`, the 24 learned $\gamma_\ell$ scalars converged to `gamma_early = 0.71 > gamma_mid = 0.49 > gamma_late = 0.43`, confirming that suppressing shadowed keys in early layers (1–8) carries the signal (while `E16b`'s 50/50 oracle/RelNet training mix hurt `RelNet`-only inference).
+- **`encoder` vs `target_encoder` finding (`E14` & `E15`):** Adapting `ctx_enc` (`encoder`, pretrained on masked clips) gives our best clean/low-label/Pediatric scores (`5.091` / `5.123` clean `time8`), whereas `target_encoder` (pretrained on full clips) is far stronger on unmasked shadowed clips (`E10a` `6.416` vs `E15` `7.126`).
