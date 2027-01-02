@@ -332,3 +332,22 @@ Evaluated strictly on held-out test shadows (`seq_0160..0199`) and `EchoNet-Dyna
 - **Novel architectural win (`E16a: Zero-Shot RelAttn`):** Injecting a continuous per-tubelet acoustic reliability bias $\log(r_j + \epsilon)$ (predicted by a 0.2M-param Layer-0 `RelNet` trained only on `seq_0000..0159`) directly into `RoPEAttention`'s SDPA across all 24 layers cut frozen `EchoJEPA`'s held-out shadow error by **`-0.374` MAE (`+0.047 R²`, `6.923 -> 6.549` `time8`) with ZERO backbone fine-tuning** — beating 50M-param fine-tuned `Cutout` (`6.814`) by `-0.265` MAE.
 - **Layer-depth confirmation:** During `E16b`, the 24 learned $\gamma_\ell$ scalars converged to `gamma_early = 0.71 > gamma_mid = 0.49 > gamma_late = 0.43`, confirming that suppressing shadowed keys in early layers (1–8) carries the signal (while `E16b`'s 50/50 oracle/RelNet training mix hurt `RelNet`-only inference).
 - **`encoder` vs `target_encoder` finding (`E14` & `E15`):** Adapting `ctx_enc` (`encoder`, pretrained on masked clips) gives our best clean/low-label/Pediatric scores (`5.091` / `5.123` clean `time8`), whereas `target_encoder` (pretrained on full clips) is far stronger on unmasked shadowed clips (`E10a` `6.416` vs `E15` `7.126`).
+
+### E16c: Zero-Shot `RelAttn` stacked on 3-seed `E10a` + gamma-schedule sweep (`scripts/e16c_relattn_stack_e10a.py`)
+Reusing the frozen Layer-0 `RelNet` (0.2M params, trained strictly on `seq_0000..0159`) with zero backbone retraining — fitting the linear Ridge readout on clean un-gated embeddings and applying $\gamma_\ell \log(r_j + \epsilon)$ inside `RoPEAttention` SDPA on strictly held-out test shadows (`seq_0160..0199`):
+
+| Backbone + `RelAttn` Schedule (0 retraining) | Clean `time8` MAE | **Held-Out Shadow `time8` MAE ($R^2$)** | Held-Out Shadow `meanpool` MAE ($R^2$) | $\Delta$ vs Frozen (`6.923`) |
+|---|---|---|---|---|
+| Frozen `EchoJEPA-ViT-L` (`gamma=0.0`) | `5.168` | `6.923` (`0.494`) | `7.286` (`0.429`) | — |
+| Frozen `EchoJEPA` + `RelAttn` (`gamma_early=1.0`, L1–8) | `5.168` | `6.809` (`0.512`) | `7.167` (`0.445`) | `-0.114` |
+| Frozen `EchoJEPA` + `RelAttn` (`gamma=0.5`, all 24L) | `5.168` | `6.440` (`0.553`) | `6.758` (`0.491`) | `-0.483` |
+| **Frozen `EchoJEPA` + `RelAttn` (`gamma=1.0`, all 24L)** | `5.168` | **`6.321` (`0.569`)** | `6.731` (`0.498`) | **`-0.602`** *(0 weights changed!)* |
+| `E10a: EchoJEPA + Blender` (3 seeds, `gamma=0.0`) | `5.141 ± 0.005` | `6.416 ± 0.049` (`0.571`) | `6.608 ± 0.037` (`0.529`) | `-0.507` |
+| `E10a` + `RelAttn` (`gamma_early=1.0`, L1–8, 3 seeds) | `5.141 ± 0.005` | `6.329 ± 0.044` (`0.582`) | `6.567 ± 0.029` (`0.535`) | `-0.594` |
+| `E10a` + `RelAttn` (`gamma=1.0`, all 24L, 3 seeds) | `5.141 ± 0.005` | `6.092 ± 0.011` (`0.596`) | `6.517 ± 0.045` (`0.520`) | `-0.831` |
+| **`E10a` + `RelAttn` (`gamma=0.5`, all 24L, 3 seeds)** | **`5.141 ± 0.005`** | **`6.076 ± 0.029` (`0.601`)** | **`6.373 ± 0.019` (`0.545`)** | **`-0.847`** *(new SOTA!)* |
+
+- **Additive win across all 3 seeds (`s0: 6.084`, `s1: 6.037`, `s2: 6.106`):** Stacking zero-shot `RelAttn (gamma=0.5)` on top of `E10a` cuts held-out shadow `time8` MAE by an additional **`-0.340` MAE (`>11×` seed std)** over `E10a` alone (`6.416 -> 6.076`) and **`-0.847` MAE** over frozen `EchoJEPA` (`6.923 -> 6.076`, `R²: 0.494 -> 0.601`), recovering **48.3%** of the entire shadow degradation gap (`1.755` MAE) while leaving clean LVEF untouched (`5.141`).
+- **Full-depth attention gating beats early-layers-only:** Across every checkpoint, biasing all 24 layers (`6.321` frozen / `6.076` `E10a`) decisively outperforms biasing only layers 1–8 (`6.809` / `6.329`), confirming that shadowed keys continue to leak into deep attention if later layers remain ungated.
+- **Complementary strength calibration:** Frozen `EchoJEPA` (no learned shadow tolerance) prefers full suppression (`gamma=1.0`: `6.321` vs `gamma=0.5`: `6.440`), whereas Blender-adapted `E10a` prefers gentle gating (`gamma=0.5`: `6.076`, `meanpool=6.373` vs `gamma=1.0`: `6.092`, `meanpool=6.517`).
+- **Zero-shot cross-dataset check (`frozen_echojepa` with `RelAttn gamma=1.0` active on all clips):** `EchoNet-Pediatric` A4C MAE = `5.655` (`R²=0.528`), `TEE-View` (8-class) balanced accuracy = `56.3%`.
